@@ -1,0 +1,36 @@
+const mongoose = require("mongoose");
+const User = require("../models/User");
+
+/**
+ * Protects routes by requiring an authenticated session backed by an active user.
+ */
+const requireAuth = async (req, res, next) => {
+    try {
+        const userId = req.session?.userId;
+
+        if (!userId || !mongoose.isValidObjectId(userId)) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required"
+            });
+        }
+
+        const user = await User.findById(userId);
+
+        if (!user || !user.isActive) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required"
+            });
+        }
+
+        req.user = user;
+        return next();
+    } catch (error) {
+        return next(error);
+    }
+};
+
+module.exports = {
+    requireAuth
+};
