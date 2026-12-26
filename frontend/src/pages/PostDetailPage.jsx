@@ -289,8 +289,12 @@ export function PostDetailPage({ postId }) {
 
     setDeleting(true);
     try {
-      await deletePost(post._id);
-      addToast("Post deleted from library");
+      const res = await deletePost(post._id);
+      if (res?.data?.driveCleanupWarning) {
+        addToast(`Deleted from library (Google Drive: ${res.data.driveCleanupWarning})`, "error");
+      } else {
+        addToast("Post deleted from library and Google Drive");
+      }
       navigate("/library", { replace: true });
     } catch (err) {
       addToast(err.message || "Failed to delete post", "error");
@@ -677,7 +681,7 @@ export function PostDetailPage({ postId }) {
               Manage Entry
             </h2>
             <p style={{ margin: "0 0 12px", fontSize: "13px", color: "var(--text-secondary)" }}>
-              Removing this entry deletes its metadata from MongoDB.
+              Removing this entry deletes it from MongoDB and Google Drive.
             </p>
             {!confirmDelete ? (
               <button

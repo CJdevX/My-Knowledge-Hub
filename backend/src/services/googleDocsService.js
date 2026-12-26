@@ -205,9 +205,17 @@ const deleteGoogleDocumentWithAuth = async ({ auth, documentId }) => {
         auth
     });
 
-    await drive.files.delete({
-        fileId: documentId
-    });
+    try {
+        await drive.files.delete({
+            fileId: documentId
+        });
+    } catch (error) {
+        const status = error?.code || error?.response?.status;
+        if (status === 404) {
+            return;
+        }
+        throw error;
+    }
 };
 
 const deleteGoogleDocument = async ({ documentId, userId, accountId = null }) => {

@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const Post = require('../models/Post');
 const { extractUrlPreview, fetchImageAsset } = require('../services/urlPreviewService');
-const { getGoogleDriveFileBuffer } = require('../services/googleDocsService');
+const { deleteGoogleDocument, getGoogleDriveFileBuffer } = require('../services/googleDocsService');
 
 const MAX_POST_IMAGES = 10;
 const DATA_URL_IMAGE_REGEX = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/;
@@ -515,7 +515,7 @@ const updatePost = async (req, res) => {
     }
 };
 
-// Delete a post by ID
+// Delete a post by ID (and remove its archived Google Doc / Drive files)
 const deletePost = async (req, res) => {
     try {
         const { id } = req.params;
@@ -527,7 +527,7 @@ const deletePost = async (req, res) => {
             });
         }
 
-        const post = await Post.findOneAndDelete({
+        const post = await Post.findOne({
             _id: id,
             userId: req.user._id
         });
@@ -539,9 +539,41 @@ const deletePost = async (req, res) => {
             });
         }
 
+        const driveFileIds = [...new Set([
+            post.storage?.documentId,
+            post.storage?.driveId,
+            ...(post.images || []).map((img) => img?.driveFileId),
+            ...(post.attachments || []).map((att) => att?.driveFileId)
+        ].filter(Boolean))];
+
+        let driveFilesDeleted = 0;
+        const driveWarnings = [];
+
+        for (const fileId of driveFileIds) {
+            try {
+                await deleteGoogleDocument({
+                    documentId: fileId,
+                    userId: req.user._id,
+                    accountId: post.storage?.accountId || null
+                });
+                driveFilesDeleted += 1;
+            } catch (driveError) {
+                console.warn(`Failed to delete Google Drive file ${fileId}:`, driveError.message);
+                driveWarnings.push(driveError.message);
+            }
+        }
+
+        await post.deleteOne();
+
         return res.status(200).json({
             success: true,
-            message: "Post deleted successfully"
+            message: driveWarnings.length
+                ? "Post deleted from library, but Google Drive file could not be removed"
+                : "Post deleted successfully",
+            data: {
+                driveFilesDeleted,
+                driveCleanupWarning: driveWarnings[0] || null
+            }
         });
     
     } catch (error) {
