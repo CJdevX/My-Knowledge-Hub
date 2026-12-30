@@ -1,6 +1,9 @@
 import { apiRequest, getBackendUrl } from "./apiClient";
 
-const appendFilters = (params, { status, category, platform, favorite } = {}) => {
+const appendFilters = (
+  params,
+  { status, category, platform, favorite, archived, dateFrom, dateTo, sort } = {}
+) => {
   if (status) {
     params.set("status", status);
   }
@@ -13,21 +16,64 @@ const appendFilters = (params, { status, category, platform, favorite } = {}) =>
   if (favorite) {
     params.set("favorite", "true");
   }
+  if (archived !== undefined && archived !== "") {
+    params.set("archived", String(archived));
+  }
+  if (dateFrom) {
+    params.set("dateFrom", dateFrom);
+  }
+  if (dateTo) {
+    params.set("dateTo", dateTo);
+  }
+  if (sort) {
+    params.set("sort", sort);
+  }
 };
 
-export const getPosts = ({ page = 1, limit = 20, status, category, platform, favorite } = {}) => {
+export const getDashboardStats = () => apiRequest("/api/dashboard/stats");
+
+export const getDashboardRecent = (limit = 5) =>
+  apiRequest(`/api/dashboard/recent?limit=${limit}`);
+
+export const getPosts = ({
+  page = 1,
+  limit = 20,
+  status,
+  category,
+  platform,
+  favorite,
+  archived,
+  dateFrom,
+  dateTo,
+  sort,
+} = {}) => {
   const params = new URLSearchParams({
     page: String(page),
     limit: String(limit),
   });
 
-  appendFilters(params, { status, category, platform, favorite });
+  appendFilters(params, {
+    status,
+    category,
+    platform,
+    favorite,
+    archived,
+    dateFrom,
+    dateTo,
+    sort,
+  });
   return apiRequest(`/api/v1/posts?${params.toString()}`);
 };
 
 export const searchPostsByTags = (tags, filters = {}) => {
-  const query = Array.isArray(tags) ? tags.join(",") : String(tags || "");
-  const params = new URLSearchParams({ tag: query });
+  const params = new URLSearchParams();
+  const queryTags = Array.isArray(tags) ? tags.join(",") : String(tags || "").trim();
+  if (queryTags) {
+    params.set("tag", queryTags);
+  }
+  if (filters.q) {
+    params.set("q", filters.q);
+  }
 
   appendFilters(params, filters);
   return apiRequest(`/api/v1/posts/search?${params.toString()}`);
@@ -57,6 +103,16 @@ export const updatePost = (postId, payload) =>
 export const deletePost = (postId) =>
   apiRequest(`/api/v1/posts/${postId}`, {
     method: "DELETE",
+  });
+
+export const archiveLibraryPost = (postId) =>
+  apiRequest(`/api/v1/posts/${postId}/archive`, {
+    method: "PATCH",
+  });
+
+export const restoreLibraryPost = (postId) =>
+  apiRequest(`/api/v1/posts/${postId}/restore`, {
+    method: "PATCH",
   });
 
 export const archivePost = (postId, content, accountId = null, images = undefined) =>

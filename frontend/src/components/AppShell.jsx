@@ -11,10 +11,15 @@ export function AppShell({ children }) {
   const handleSearchSubmit = (event) => {
     event.preventDefault();
     const cleaned = searchValue.trim();
-    if (cleaned) {
-      navigate(`/library?tag=${encodeURIComponent(cleaned)}`);
-    } else {
+    if (!cleaned) {
       navigate("/library");
+      return;
+    }
+
+    if (cleaned.startsWith("#")) {
+      navigate(`/library?tag=${encodeURIComponent(cleaned.slice(1))}`);
+    } else {
+      navigate(`/library?q=${encodeURIComponent(cleaned)}`);
     }
   };
 
@@ -39,10 +44,10 @@ export function AppShell({ children }) {
               <input
                 type="search"
                 className="search-input"
-                placeholder="Search library by tags (e.g. react, notes)..."
+                placeholder="Search library by keyword or #tag..."
                 value={searchValue}
                 onChange={(e) => setSearchValue(e.target.value)}
-                aria-label="Search library by tags"
+                aria-label="Search library by keyword or tag"
               />
             </form>
           </div>

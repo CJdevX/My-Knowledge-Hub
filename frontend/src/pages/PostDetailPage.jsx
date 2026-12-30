@@ -8,12 +8,14 @@ import { TagEditor } from "../components/TagEditor";
 import { useRouter } from "../hooks/useRouter";
 import { useToast } from "../hooks/useToast";
 import {
+  archiveLibraryPost,
   archivePost,
   deletePost,
   getPostById,
   getPostContent,
   getPostDocImageUrl,
   getPostImageUrl,
+  restoreLibraryPost,
   updatePost,
 } from "../services/postService";
 import { formatDate, formatPlatformLabel, normalizeTagInput } from "../utils/formatters";
@@ -140,8 +142,10 @@ export function PostDetailPage({ postId }) {
   const [editTitle, setEditTitle] = useState("");
   const [editCategory, setEditCategory] = useState("");
   const [editTags, setEditTags] = useState([]);
+  const [editContent, setEditContent] = useState("");
   const [tagDraft, setTagDraft] = useState("");
   const [savingMeta, setSavingMeta] = useState(false);
+  const [togglingArchive, setTogglingArchive] = useState(false);
 
   const [manualContent, setManualContent] = useState("");
   const [archiving, setArchiving] = useState(false);
@@ -175,6 +179,7 @@ export function PostDetailPage({ postId }) {
         setEditTitle(loadedPost.title || "");
         setEditCategory(loadedPost.category || "Uncategorized");
         setEditTags(Array.isArray(loadedPost.tags) ? loadedPost.tags : []);
+        setEditContent(loadedPost.content || "");
         if (!loadedPost.storage?.documentId && loadedPost.content) {
           setManualContent(loadedPost.content);
         }
@@ -247,16 +252,28 @@ export function PostDetailPage({ postId }) {
 
     setSavingMeta(true);
     try {
-      const res = await updatePost(post._id, {
+      const payload = {
         title: trimmedTitle,
         category: editCategory.trim() || "Uncategorized",
         tags: finalTags,
-      });
+      };
+      if (editContent.trim() !== (post.content || "").trim()) {
+        payload.content = editContent.trim();
+      }
+      const res = await updatePost(post._id, payload);
       setPost(res.data);
       setEditTags(res.data.tags || []);
+      setEditContent(res.data.content || "");
       setTagDraft("");
       setEditingMeta(false);
-      addToast("Post details updated");
+      if (res.docSyncWarning) {
+        addToast(`Saved locally (Google Doc sync: ${res.docSyncWarning})`, "error");
+      } else {
+        addToast("Post updated and synced");
+      }
+      if (payload.content !== undefined) {
+        reloadAll();
+      }
     } catch (err) {
       addToast(err.message || "Failed to update post", "error");
     } finally {
@@ -281,6 +298,23 @@ export function PostDetailPage({ postId }) {
       addToast(err.message || "Archive failed", "error");
     } finally {
       setArchiving(false);
+    }
+  };
+
+  const handleToggleArchive = async () => {
+    if (!post) return;
+
+    setTogglingArchive(true);
+    try {
+      const res = post.isArchived
+        ? await restoreLibraryPost(post._id)
+        : await archiveLibraryPost(post._id);
+      setPost(res.data);
+      addToast(res.data.isArchived ? "Post moved to Archived" : "Post restored to Library");
+    } catch (err) {
+      addToast(err.message || "Failed to update archive state", "error");
+    } finally {
+      setTogglingArchive(false);
     }
   };
 
@@ -431,6 +465,18 @@ export function PostDetailPage({ postId }) {
                 draft={tagDraft}
                 onDraftChange={setTagDraft}
                 onTagsChange={setEditTags}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="detail-edit-content">
+                Content (Syncs to Google Docs)
+              </label>
+              <textarea
+                id="detail-edit-content"
+                className="form-textarea"
+                value={editContent}
+                onChange={(e) => setEditContent(e.target.value)}
               />
             </div>
 
@@ -681,7 +727,23 @@ export function PostDetailPage({ postId }) {
               Manage Entry
             </h2>
             <p style={{ margin: "0 0 12px", fontSize: "13px", color: "var(--text-secondary)" }}>
-              Removing this entry deletes it from MongoDB and Google Drive.
+              Archive hides this entry from the main feed without deleting it from Google Drive.
+            </p>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ width: "100%", marginBottom: "10px" }}
+              disabled={togglingArchive}
+              onClick={handleToggleArchive}
+            >
+              {togglingArchive
+                ? "Updating..."
+                : post.isArchived
+                  ? "Restore to Library"
+                  : "Archive Entry"}
+            </button>
+            <p style={{ margin: "0 0 10px", fontSize: "13px", color: "var(--text-secondary)" }}>
+              Deleting removes this entry from MongoDB and Google Drive.
             </p>
             {!confirmDelete ? (
               <button

@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const Post = require("../models/Post");
 
+const { formatGoogleAuthError } = require("../services/googleAuthService");
 const {
     createGoogleDocument,
     deleteGoogleDocument,
@@ -9,7 +10,7 @@ const {
     getGoogleDocInlineImageBuffer
 } = require("../services/googleDocsService");
 const { fetchImageAsset } = require("../services/urlPreviewService");
-const { normalizeImagesInput, parseDataUrlImag } = require("./postControllers");
+const { normalizeImagesInput, parseDataUrlImage } = require("./postControllers");
 
 const archivePost = async (req, res) => {
     let post;
@@ -168,6 +169,7 @@ const archivePost = async (req, res) => {
         post.storage.provider = "google_drive";
         post.storage.accountId = createdDocument.accountId;
         post.storage.documentId = createdDocument.documentId;
+        post.storage.documentUrl = createdDocument.documentUrl;
 
         post.status = "archived";
 
@@ -221,9 +223,10 @@ const archivePost = async (req, res) => {
             }
         }
 
+        const friendlyMessage = formatGoogleAuthError(error);
         return res.status(500).json({
             success: false,
-            message: "Failed to archive post",
+            message: friendlyMessage || "Failed to archive post",
             error: error.message
         });
     }
@@ -297,9 +300,10 @@ const getArchivedPostContent = async (req, res) => {
     } catch (error) {
         console.error("Get Archived Content Error:", error.message);
 
+        const friendlyMessage = formatGoogleAuthError(error);
         return res.status(500).json({
             success: false,
-            message: error.message || "Failed to retrieve archived document content",
+            message: friendlyMessage || "Failed to retrieve archived document content",
             error: error.message
         });
     }

@@ -67,6 +67,11 @@ const postSchema = new mongoose.Schema(
             documentId: {
                 type: String,
                 default: null
+            },
+
+            documentUrl: {
+                type: String,
+                default: null
             }
         },
 
@@ -74,6 +79,17 @@ const postSchema = new mongoose.Schema(
             type: String,
             enum: ["pending", "processing", "archived", "failed"],
             default: "pending"
+        },
+
+        isArchived: {
+            type: Boolean,
+            default: false,
+            index: true
+        },
+
+        lastAccessedAt: {
+            type: Date,
+            default: null
         },
 
         isFavorite: {
@@ -151,6 +167,9 @@ const postSchema = new mongoose.Schema(
 );
 
 postSchema.index({ userId: 1, tags: 1 });
+postSchema.index({ userId: 1, category: 1 });
+postSchema.index({ userId: 1, "source.platform": 1 });
+postSchema.index({ userId: 1, createdAt: -1 });
 postSchema.index(
     { userId: 1, "source.url": 1 },
     {

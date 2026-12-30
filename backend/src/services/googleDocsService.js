@@ -410,6 +410,88 @@ const getGoogleDocumentContent = async ({ documentId, userId, accountId = null }
     return extractTextFromGoogleDoc(response.data);
 };
 
+const updateGoogleDocumentContent = async ({
+    documentId,
+    title,
+    content,
+    sourceUrl = "",
+    images = [],
+    userId,
+    accountId = null
+}) => {
+    if (!documentId) {
+        throw new Error("Document ID is required");
+    }
+
+    const { auth } = await createGoogleClient({ userId, accountId });
+    const docs = google.docs({ version: "v1", auth });
+    const drive = google.drive({ version: "v3", auth });
+
+    if (typeof title === "string" && title.trim()) {
+        await drive.files.update({
+            fileId: documentId,
+            requestBody: { name: title.trim() }
+        });
+    }
+
+    if (typeof content === "string" && content.trim()) {
+        const currentDoc = await docs.documents.get({ documentId });
+        const bodyElements = currentDoc.data?.body?.content || [];
+        const lastEnd = bodyElements[bodyElements.length - 1]?.endIndex || 2;
+        const deleteEnd = lastEnd - 1;
+
+        if (deleteEnd > 1) {
+            await docs.documents.batchUpdate({
+                documentId,
+                requestBody: {
+                    requests: [
+                        {
+                            deleteContentRange: {
+                                range: {
+                                    startIndex: 1,
+                                    endIndex: deleteEnd
+                                }
+                            }
+                        }
+                    ]
+                }
+            });
+        }
+
+        const segments = buildDocumentSegments(content.trim(), images, sourceUrl);
+        let hasInsertedContent = false;
+
+        for (const segment of segments) {
+            if (segment.type === "text") {
+                await insertTextAtEnd({
+                    docs,
+                    documentId,
+                    text: segment.text,
+                    addSeparator: hasInsertedContent
+                });
+                hasInsertedContent = true;
+            } else if (segment.type === "image") {
+                const inserted = await embedSingleImageAtEnd({
+                    auth,
+                    docs,
+                    documentId,
+                    img: segment.image,
+                    index: segment.index,
+                    addSeparator: hasInsertedContent
+                });
+                if (inserted) {
+                    hasInsertedContent = true;
+                }
+            }
+        }
+    }
+
+    return {
+        documentId,
+        documentUrl: `https://docs.google.com/document/d/${documentId}/edit`
+    };
+};
+
 const getGoogleDocInlineImageBuffer = async ({
     documentId,
     objectId,
@@ -475,6 +557,7 @@ const getGoogleDriveFileBuffer = async ({ fileId, userId, accountId = null }) =>
 
 module.exports = {
     createGoogleDocument,
+    updateGoogleDocumentContent,
     deleteGoogleDocument,
     getGoogleDocumentContent,
     getGoogleDocInlineImageBuffer,

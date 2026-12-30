@@ -7,6 +7,17 @@ const {
     encryptTokens
 } = require("./tokenEncryption");
 
+const formatGoogleAuthError = (error) => {
+    const rawMessage = error?.response?.data?.error_description || error?.response?.data?.error || error?.message || "";
+    if (/invalid_grant/i.test(rawMessage)) {
+        return "Google authorization expired or was revoked. Please disconnect and reconnect your Google account in Settings.";
+    }
+    if (/insufficient authentication scopes|insufficient permission/i.test(rawMessage)) {
+        return "Google account is missing Drive/Docs permissions. Please reconnect in Settings and allow all permissions.";
+    }
+    return rawMessage || "Google authentication failed";
+};
+
 const createGoogleClient = async ({ userId, accountId = null } = {}) => {
     if (!userId) {
         throw new Error("User ID is required to access Google storage account");
@@ -82,5 +93,6 @@ const createGoogleClient = async ({ userId, accountId = null } = {}) => {
 };
 
 module.exports = {
-    createGoogleClient
+    createGoogleClient,
+    formatGoogleAuthError
 };

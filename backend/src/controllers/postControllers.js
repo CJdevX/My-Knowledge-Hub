@@ -1,7 +1,11 @@
 const mongoose = require('mongoose');
 const Post = require('../models/Post');
 const { extractUrlPreview, fetchImageAsset } = require('../services/urlPreviewService');
-const { deleteGoogleDocument, getGoogleDriveFileBuffer } = require('../services/googleDocsService');
+const {
+    deleteGoogleDocument,
+    getGoogleDriveFileBuffer,
+    updateGoogleDocumentContent
+} = require('../services/googleDocsService');
 
 const MAX_POST_IMAGES = 10;
 const DATA_URL_IMAGE_REGEX = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/;
@@ -235,7 +239,12 @@ const createPost = async (req, res) => {
     }
 };
 
-// Helper: Apply shared query filters (status, category, platform, favorite)
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const resolveSortOption = (sortParam) =>
+    sortParam === "oldest" ? { createdAt: 1 } : { createdAt: -1 };
+
+// Helper: Apply shared query filters (status, category, platform, favorite, archived, dateFrom, dateTo)
 const applyPostQueryFilters = (filter, query) => {
     if (typeof query.status === "string" && query.status.trim()) {
         filter.status = query.status.trim();
@@ -253,6 +262,32 @@ const applyPostQueryFilters = (filter, query) => {
         filter.isFavorite = true;
     }
 
+    if (query.archived === "true") {
+        filter.isArchived = true;
+    } else if (query.archived === "false") {
+        filter.isArchived = { $ne: true };
+    }
+
+    const createdAtRange = {};
+    if (typeof query.dateFrom === "string" && query.dateFrom.trim()) {
+        const fromDate = new Date(query.dateFrom.trim());
+        if (!Number.isNaN(fromDate.getTime())) {
+            createdAtRange.$gte = fromDate;
+        }
+    }
+    if (typeof query.dateTo === "string" && query.dateTo.trim()) {
+        const toDate = new Date(query.dateTo.trim());
+        if (!Number.isNaN(toDate.getTime())) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(query.dateTo.trim())) {
+                toDate.setUTCHours(23, 59, 59, 999);
+            }
+            createdAtRange.$lte = toDate;
+        }
+    }
+    if (Object.keys(createdAtRange).length > 0) {
+        filter.createdAt = createdAtRange;
+    }
+
     return filter;
 };
 
@@ -266,12 +301,13 @@ const getAllPosts = async (req, res) => {
         );
 
         const filter = applyPostQueryFilters({ userId: req.user._id }, req.query);
+        const sort = resolveSortOption(req.query.sort);
 
         const totalPosts = await Post.countDocuments(filter);
 
         const posts = await Post.find(filter)
             .select("-images.dataUrl")
-            .sort({ createdAt: -1 })
+            .sort(sort)
             .skip((page - 1) * limit)
             .limit(limit);
 
@@ -289,38 +325,51 @@ const getAllPosts = async (req, res) => {
     }
 };
 
-// Search posts by tags
+// Search posts by tags and/or keyword (?tag=...&q=...)
 const searchPostsByTags = async (req, res) => {
     try {
-        const { tag } = req.query;
+        const { tag, q } = req.query;
+        const hasTag = typeof tag === "string" && tag.trim().length > 0;
+        const hasKeyword = typeof q === "string" && q.trim().length > 0;
 
-        if (typeof tag !== "string" || !tag.trim()) {
+        if (!hasTag && !hasKeyword) {
             return res.status(400).json({
                 success: false,
-                message: "Please provide a tag to search"
+                message: "Please provide a tag or keyword to search"
             });
         }
 
-        const searchTags = normalizeTags(tag.split(","));
+        const baseFilter = { userId: req.user._id };
 
-        if (searchTags.length === 0) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid search tag"
-            });
+        if (hasTag) {
+            const searchTags = normalizeTags(tag.split(","));
+            if (searchTags.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid search tag"
+                });
+            }
+            baseFilter.tags = { $in: searchTags };
         }
 
-        const filter = applyPostQueryFilters(
-            {
-                userId: req.user._id,
-                tags: { $in: searchTags }
-            },
-            req.query
-        );
+        if (hasKeyword) {
+            const trimmedQuery = q.trim();
+            const regex = new RegExp(escapeRegex(trimmedQuery), "i");
+            const keywordTags = normalizeTags(trimmedQuery.split(/[\s,]+/));
+            baseFilter.$or = [
+                { title: regex },
+                { category: regex },
+                { tags: regex },
+                ...(keywordTags.length > 0 ? [{ tags: { $in: keywordTags } }] : [])
+            ];
+        }
+
+        const filter = applyPostQueryFilters(baseFilter, req.query);
+        const sort = resolveSortOption(req.query.sort);
 
         const posts = await Post.find(filter)
             .select("-images.dataUrl")
-            .sort({ createdAt: -1 });
+            .sort(sort);
 
         return res.status(200).json({
             success: true,
@@ -345,10 +394,11 @@ const getSinglePost = async (req, res) => {
             });
         }
 
-        const post = await Post.findOne({
-            _id: id,
-            userId: req.user._id
-        }).select("-images.dataUrl");
+        const post = await Post.findOneAndUpdate(
+            { _id: id, userId: req.user._id },
+            { $set: { lastAccessedAt: new Date() } },
+            { returnDocument: "after" }
+        ).select("-images.dataUrl");
 
         if (!post) {
             return res.status(404).json({
@@ -488,6 +538,19 @@ const updatePost = async (req, res) => {
             };
         }
 
+        const existingPost = await Post.findOne({ _id: id, userId: req.user._id });
+        if (!existingPost) {
+            return res.status(404).json({
+                success: false,
+                message: "Post not found"
+            });
+        }
+
+        const shouldSyncGoogleDoc = Boolean(
+            existingPost.storage?.documentId &&
+            (updates.content !== undefined || updates.title !== undefined || updates.images !== undefined)
+        );
+
         const post = await Post.findOneAndUpdate(
             { _id: id, userId: req.user._id },
             { $set: updates },
@@ -497,17 +560,42 @@ const updatePost = async (req, res) => {
             }
         );
 
-        if (!post) {
-            return res.status(404).json({
-                success: false,
-                message: "Post not found"
-            });
+        let docSyncWarning = null;
+        if (shouldSyncGoogleDoc) {
+            try {
+                const docImages = (post.images || []).map((img, idx) => {
+                    const parsed = img.dataUrl ? parseDataUrlImage(img.dataUrl) : null;
+                    return {
+                        markerId: img.markerId || String(idx + 1),
+                        url: img.url || "",
+                        buffer: parsed ? parsed.buffer : null,
+                        mimeType: parsed ? parsed.mimeType : img.mimeType || "",
+                        fileName: img.fileName || `post-image-${idx + 1}.jpg`
+                    };
+                });
+
+                await updateGoogleDocumentContent({
+                    documentId: post.storage.documentId,
+                    title: post.title,
+                    content: updates.content !== undefined ? post.content : undefined,
+                    sourceUrl: post.source?.url || "",
+                    images: docImages,
+                    userId: req.user._id,
+                    accountId: post.storage.accountId
+                });
+            } catch (syncError) {
+                console.warn("Google Doc sync on update failed:", syncError.message);
+                docSyncWarning = syncError.message;
+            }
         }
 
         return res.status(200).json({
             success: true,
-            message: "Post updated successfully",
-            data: post
+            message: docSyncWarning
+                ? "Post updated in library, but Google Doc sync failed"
+                : "Post updated successfully",
+            data: post,
+            ...(docSyncWarning ? { docSyncWarning } : {})
         });
 
     } catch (error) {
@@ -707,6 +795,44 @@ const getPostImage = async (req, res) => {
     }
 };
 
+// Archive or restore a post in the library (soft-hide without deleting)
+const setPostArchivedState = (isArchived) => async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid post ID"
+            });
+        }
+
+        const post = await Post.findOneAndUpdate(
+            { _id: id, userId: req.user._id },
+            { $set: { isArchived } },
+            { returnDocument: "after" }
+        ).select("-images.dataUrl");
+
+        if (!post) {
+            return res.status(404).json({
+                success: false,
+                message: "Post not found"
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: isArchived ? "Post archived" : "Post restored",
+            data: post
+        });
+    } catch (error) {
+        return handleControllerError(res, error, "Failed to update archive state");
+    }
+};
+
+const archiveLibraryPost = setPostArchivedState(true);
+const restoreLibraryPost = setPostArchivedState(false);
+
 module.exports = {
     previewPostUrl,
     createPost,
@@ -715,6 +841,8 @@ module.exports = {
     getSinglePost,
     updatePost,
     deletePost,
+    archiveLibraryPost,
+    restoreLibraryPost,
     getPostImage,
     normalizeImagesInput,
     parseDataUrlImage

@@ -6,7 +6,8 @@ const StorageAccount = require("../models/StorageAccount");
 
 const {
     createOAuth2Client,
-    SCOPES
+    SCOPES,
+    REQUIRED_STORAGE_SCOPES
 } = require("../config/googleOAuth");
 
 const {
@@ -88,6 +89,22 @@ const googleCallback = async (req, res) => {
         // Exchange authorization code for tokens
         const { tokens } = await oauth2Client.getToken(code);
 
+        const grantedScopes = typeof tokens.scope === "string"
+            ? tokens.scope.split(/\s+/).filter(Boolean)
+            : [];
+        const hasRequiredScopes = REQUIRED_STORAGE_SCOPES.every((scope) =>
+            grantedScopes.includes(scope)
+        );
+
+        if (grantedScopes.length > 0 && !hasRequiredScopes) {
+            return res.redirect(
+                getFrontendSettingsUrl({
+                    google: "error",
+                    message: "Missing required Google Drive or Google Docs permissions. Please allow all requested permissions."
+                })
+            );
+        }
+
         oauth2Client.setCredentials(tokens);
 
         // Get Google account email
@@ -118,8 +135,7 @@ const googleCallback = async (req, res) => {
             })
             .select("+encryptedTokens");
 
-        // Preserve an existing refresh token if Google
-        // does not return a new one during reconnection.
+        // Preserve only the previous refresh_token if Google did not return a new one
         let previousTokens = {};
 
         if (existingAccount?.encryptedTokens) {
@@ -129,7 +145,7 @@ const googleCallback = async (req, res) => {
         }
 
         const combinedTokens = {
-            ...previousTokens,
+            ...(previousTokens.refresh_token ? { refresh_token: previousTokens.refresh_token } : {}),
             ...tokens
         };
 
@@ -307,10 +323,88 @@ const setPrimaryGoogleAccount = async (req, res) => {
     }
 };
 
+// 6. Spec-aligned Google connection status endpoint
+const getGoogleStatus = async (req, res) => {
+    try {
+        const accounts = await StorageAccount
+            .find({
+                userId: req.user._id,
+                provider: "google_drive"
+            })
+            .sort({ priority: 1, createdAt: 1 })
+            .select("_id provider accountName email isActive priority createdAt updatedAt");
+
+        const activeAccounts = accounts.filter((acc) => acc.isActive);
+
+        return res.status(200).json({
+            success: true,
+            connected: activeAccounts.length > 0,
+            count: accounts.length,
+            primaryAccount: activeAccounts[0] || null,
+            accounts
+        });
+    } catch (error) {
+        console.error("Get Google Status Error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to load Google connection status"
+        });
+    }
+};
+
+// 7. Spec-aligned disconnect endpoint (disconnects specified accountId or primary account)
+const disconnectGoogle = async (req, res) => {
+    try {
+        const accountId = req.body?.accountId || null;
+
+        if (accountId && !mongoose.isValidObjectId(accountId)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid storage account ID"
+            });
+        }
+
+        const target = accountId
+            ? await StorageAccount.findOneAndDelete({
+                _id: accountId,
+                userId: req.user._id,
+                provider: "google_drive"
+            })
+            : await StorageAccount.findOneAndDelete(
+                {
+                    userId: req.user._id,
+                    provider: "google_drive"
+                },
+                { sort: { priority: 1, createdAt: 1 } }
+            );
+
+        if (!target) {
+            return res.status(404).json({
+                success: false,
+                message: "No connected Google account found"
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Google account disconnected",
+            accountId: target._id
+        });
+    } catch (error) {
+        console.error("Disconnect Google Error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to disconnect Google account"
+        });
+    }
+};
+
 module.exports = {
     connectGoogle,
     googleCallback,
     getConnectedAccounts,
+    getGoogleStatus,
+    disconnectGoogle,
     disconnectGoogleAccount,
     setPrimaryGoogleAccount
 };
