@@ -1002,6 +1002,27 @@ const hydratePreviewImages = async (imageUrls = []) => {
     return hydrated;
 };
 
+const extractHashtagsFromText = (text = "") => {
+    if (!text || typeof text !== "string") return [];
+
+    // Strip URLs so URL fragments (#section) are not treated as hashtags
+    const withoutUrls = text.replace(/https?:\/\/\S+/gi, " ");
+    const hashtagRegex = /(?:^|[\s(["'])#([\p{L}\p{M}\p{N}_]*\p{L}[\p{L}\p{M}\p{N}_-]*)/gu;
+    const tags = [];
+    const seen = new Set();
+    let match;
+
+    while ((match = hashtagRegex.exec(withoutUrls)) !== null) {
+        const tag = match[1].toLowerCase();
+        if (tag && !seen.has(tag)) {
+            seen.add(tag);
+            tags.push(tag);
+        }
+    }
+
+    return tags;
+};
+
 /**
  * Validates a source URL and performs best-effort public metadata extraction.
  * Never throws on blocked/private remote pages; returns extracted=false for manual entry.
@@ -1049,6 +1070,7 @@ const extractUrlPreview = async (rawUrl) => {
                 truncated: false,
                 title: "",
                 content: "",
+                tags: [],
                 imageUrl: "",
                 images: [],
                 extractionMessage: `Remote site returned HTTP ${response.status}. You can enter or edit the post details manually.`
@@ -1064,6 +1086,7 @@ const extractUrlPreview = async (rawUrl) => {
                 truncated: false,
                 title: "",
                 content: "",
+                tags: [],
                 imageUrl: "",
                 images: [],
                 extractionMessage: "This link is not an HTML page. Please enter the title and content manually."
@@ -1189,6 +1212,7 @@ const extractUrlPreview = async (rawUrl) => {
                 truncated: false,
                 title: "",
                 content: "",
+                tags: [],
                 imageUrl: "",
                 images: [],
                 extractionMessage:
@@ -1221,6 +1245,7 @@ const extractUrlPreview = async (rawUrl) => {
             truncated,
             title,
             content,
+            tags: extractHashtagsFromText(content),
             imageUrl: images[0]?.url || "",
             images,
             extractionMessage
@@ -1248,6 +1273,7 @@ const extractUrlPreview = async (rawUrl) => {
 
 module.exports = {
     extractUrlPreview,
+    extractHashtagsFromText,
     fetchImageAsset,
     validatePublicHttpUrl,
     detectPlatform,

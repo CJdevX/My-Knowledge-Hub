@@ -453,49 +453,6 @@ const getGoogleDocInlineImageBuffer = async ({
     }
 };
 
-const uploadImageToGoogleDrive = async ({
-    buffer,
-    fileName = "post-image.jpg",
-    mimeType = "image/jpeg",
-    userId,
-    accountId = null
-}) => {
-    if (!Buffer.isBuffer(buffer) || !buffer.length) {
-        throw new Error("Image buffer is required");
-    }
-
-    const { auth, account } = await createGoogleClient({ userId, accountId });
-
-    const drive = google.drive({
-        version: "v3",
-        auth
-    });
-
-    const response = await drive.files.create({
-        requestBody: {
-            name: fileName,
-            mimeType
-        },
-        media: {
-            mimeType,
-            body: Readable.from(buffer)
-        },
-        fields: "id, name, mimeType"
-    });
-
-    const fileId = response.data?.id;
-    if (!fileId) {
-        throw new Error("Google Drive image upload failed");
-    }
-
-    return {
-        fileId,
-        fileName: response.data.name || fileName,
-        mimeType: response.data.mimeType || mimeType,
-        accountId: account._id
-    };
-};
-
 const getGoogleDriveFileBuffer = async ({ fileId, userId, accountId = null }) => {
     if (!fileId) {
         throw new Error("Drive file ID is required");
@@ -523,6 +480,5 @@ module.exports = {
     getGoogleDocInlineImageBuffer,
     extractTextFromGoogleDoc,
     buildDocumentSegments,
-    uploadImageToGoogleDrive,
     getGoogleDriveFileBuffer
 };

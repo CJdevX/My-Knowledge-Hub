@@ -9,7 +9,11 @@ import {
   previewPostUrl,
   updatePost,
 } from "../services/postService";
-import { detectPlatformFromUrl, normalizeTagInput } from "../utils/formatters";
+import {
+  detectPlatformFromUrl,
+  extractHashtagsFromText,
+  normalizeTagInput,
+} from "../utils/formatters";
 
 const DOCS_SUPPORTED_IMAGE_TYPES = new Set([
   "image/jpeg",
@@ -102,6 +106,7 @@ export function CapturePage() {
   const lastExtractedRef = useRef({ title: "", content: "", imagesRef: null });
   const contentTextareaRef = useRef(null);
   const nextMarkerIdRef = useRef(1);
+  const seenAutoTagsRef = useRef(new Set());
 
   useEffect(() => {
     let active = true;
@@ -148,6 +153,40 @@ export function CapturePage() {
     setArchivedResult(null);
     lastExtractedRef.current = { title: "", content: "", imagesRef: null };
     nextMarkerIdRef.current = 1;
+    seenAutoTagsRef.current = new Set();
+  };
+
+  const syncHashtagsFromContent = (textValue, extraTags = []) => {
+    const detected = [
+      ...(Array.isArray(extraTags) ? extraTags : []),
+      ...extractHashtagsFromText(textValue),
+    ];
+
+    const newTags = [];
+    for (const rawTag of detected) {
+      const cleaned = normalizeTagInput(rawTag);
+      if (cleaned && !seenAutoTagsRef.current.has(cleaned)) {
+        seenAutoTagsRef.current.add(cleaned);
+        newTags.push(cleaned);
+      }
+    }
+
+    if (newTags.length > 0) {
+      setTags((prev) => {
+        const merged = [...prev];
+        for (const tag of newTags) {
+          if (!merged.includes(tag)) {
+            merged.push(tag);
+          }
+        }
+        return merged;
+      });
+    }
+  };
+
+  const handleContentChange = (value) => {
+    setContent(value);
+    syncHashtagsFromContent(value);
   };
 
   const handleUrlChange = (value) => {
@@ -193,6 +232,9 @@ export function CapturePage() {
       if (data.content && (!content.trim() || content === prevExtracted.content)) {
         setContent(data.content);
         nextExtractedContent = data.content;
+      }
+      if (data.content || (Array.isArray(data.tags) && data.tags.length > 0)) {
+        syncHashtagsFromContent(data.content || "", data.tags || []);
       }
       if (
         Array.isArray(data.images) &&
@@ -676,7 +718,7 @@ export function CapturePage() {
                   className="form-textarea"
                   placeholder="Paste or type the full post text to preserve in Google Docs..."
                   value={content}
-                  onChange={(e) => setContent(e.target.value)}
+                  onChange={(e) => handleContentChange(e.target.value)}
                   required
                 />
               </div>

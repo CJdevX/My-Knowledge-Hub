@@ -1,30 +1,50 @@
 const mongoose = require("mongoose");
-const User = require("../models/User");
+const Post = require("../models/Post");
+const StorageAccount = require("../models/StorageAccount");
+
+const DEFAULT_OWNER_ID = new mongoose.Types.ObjectId("000000000000000000000001");
+
+const resolvePersonalOwnerId = async () => {
+    const existingAccount = await StorageAccount.findOne({ isActive: true })
+        .sort({ priority: 1, createdAt: 1 })
+        .select("userId");
+    if (existingAccount?.userId) {
+        return existingAccount.userId;
+    }
+
+    const existingPost = await Post.findOne()
+        .sort({ createdAt: 1 })
+        .select("userId");
+    if (existingPost?.userId) {
+        return existingPost.userId;
+    }
+
+    return DEFAULT_OWNER_ID;
+};
 
 /**
- * Protects routes by requiring an authenticated session backed by an active user.
+ * Automatically authenticates the personal owner for single-user mode.
  */
 const requireAuth = async (req, res, next) => {
     try {
-        const userId = req.session?.userId;
+        let ownerId = null;
 
-        if (!userId || !mongoose.isValidObjectId(userId)) {
-            return res.status(401).json({
-                success: false,
-                message: "Authentication required"
-            });
+        if (req.session?.userId && mongoose.isValidObjectId(req.session.userId)) {
+            ownerId = new mongoose.Types.ObjectId(req.session.userId);
+        } else {
+            ownerId = await resolvePersonalOwnerId();
+            if (req.session) {
+                req.session.userId = ownerId.toString();
+            }
         }
 
-        const user = await User.findById(userId);
+        req.user = {
+            _id: ownerId,
+            name: "Personal Owner",
+            email: "personal@knowledgehub.local",
+            isActive: true
+        };
 
-        if (!user || !user.isActive) {
-            return res.status(401).json({
-                success: false,
-                message: "Authentication required"
-            });
-        }
-
-        req.user = user;
         return next();
     } catch (error) {
         return next(error);

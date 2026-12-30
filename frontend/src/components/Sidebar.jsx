@@ -1,13 +1,11 @@
 import { useAuth } from "../hooks/useAuth";
 import { useRouter } from "../hooks/useRouter";
-import { useToast } from "../hooks/useToast";
 import { getInitials } from "../utils/formatters";
 import {
   BrandIcon,
   CaptureIcon,
   DashboardIcon,
   LibraryIcon,
-  LogoutIcon,
   SettingsIcon,
   TagIcon,
 } from "./Icons";
@@ -22,22 +20,11 @@ const NAV_ITEMS = [
 
 export function Sidebar({ isOpen, onClose }) {
   const { pathname, navigate } = useRouter();
-  const { user, logout } = useAuth();
-  const { addToast } = useToast();
+  const { user } = useAuth();
 
   const handleNavigate = (path) => {
     navigate(path);
     onClose();
-  };
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-      addToast("Signed out successfully");
-      navigate("/login", { replace: true });
-    } catch (err) {
-      addToast(err.message || "Logout failed", "error");
-    }
   };
 
   return (
@@ -77,26 +64,17 @@ export function Sidebar({ isOpen, onClose }) {
           })}
         </nav>
 
-        <div className="sidebar-footer">
-          {user && (
-            <div className="user-summary">
+        {user && (
+          <div className="sidebar-footer">
+            <div className="user-summary" style={{ marginBottom: 0 }}>
               <div className="user-avatar">{getInitials(user.name, user.email)}</div>
               <div className="user-meta">
                 <div className="user-name">{user.name}</div>
                 <div className="user-email">{user.email}</div>
               </div>
             </div>
-          )}
-
-          <button
-            type="button"
-            className="nav-item"
-            onClick={handleLogout}
-          >
-            <LogoutIcon />
-            <span>Sign out</span>
-          </button>
-        </div>
+          </div>
+        )}
       </aside>
     </>
   );

@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  getCurrentUser,
-  loginUser,
-  logoutUser,
-  registerUser,
-} from "../services/authService";
+import { getCurrentUser } from "../services/authService";
 import { AuthContext } from "./contextStore";
 
 export function AuthProvider({ children }) {
@@ -47,32 +42,11 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  const login = useCallback(async (credentials) => {
-    const response = await loginUser(credentials);
-    setUser(response.data?.user || null);
-    return response;
-  }, []);
-
-  const register = useCallback(async (payload) => {
-    const response = await registerUser(payload);
-    setUser(response.data?.user || null);
-    return response;
-  }, []);
-
-  const logout = useCallback(async () => {
-    await logoutUser();
-    setUser(null);
-  }, []);
-
   return (
     <AuthContext.Provider
       value={{
         user,
         loading,
-        isAuthenticated: Boolean(user),
-        login,
-        register,
-        logout,
         refreshUser,
       }}
     >

@@ -7,7 +7,6 @@ import { RouterProvider } from "./context/RouterContext";
 import { ToastProvider } from "./context/ToastContext";
 import { useAuth } from "./hooks/useAuth";
 import { useRouter } from "./hooks/useRouter";
-import { AuthPage } from "./pages/AuthPage";
 import { CapturePage } from "./pages/CapturePage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LibraryPage } from "./pages/LibraryPage";
@@ -16,7 +15,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { TagsPage } from "./pages/TagsPage";
 
 function AppRoutes() {
-  const { isAuthenticated, loading } = useAuth();
+  const { loading } = useAuth();
   const { pathname, navigate } = useRouter();
 
   useEffect(() => {
@@ -24,26 +23,17 @@ function AppRoutes() {
       return;
     }
 
-    if (!isAuthenticated && pathname !== "/login" && pathname !== "/register") {
-      navigate("/login", { replace: true });
-      return;
-    }
-
-    if (isAuthenticated && (pathname === "/login" || pathname === "/register" || pathname === "/")) {
+    if (pathname === "/login" || pathname === "/register" || pathname === "/") {
       navigate("/dashboard", { replace: true });
     }
-  }, [isAuthenticated, loading, navigate, pathname]);
+  }, [loading, navigate, pathname]);
 
   if (loading) {
     return (
       <div style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-        <LoadingSpinner label="Checking session..." />
+        <LoadingSpinner label="Loading workspace..." />
       </div>
     );
-  }
-
-  if (!isAuthenticated) {
-    return <AuthPage mode={pathname === "/register" ? "register" : "login"} />;
   }
 
   const renderPage = () => {

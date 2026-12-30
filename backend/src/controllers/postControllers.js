@@ -99,7 +99,7 @@ const normalizeTags = (tags) => {
     return [...new Set(
         tags
             .filter(tag => typeof tag === "string")
-            .map(tag => tag.trim().toLowerCase())
+            .map(tag => tag.trim().toLowerCase().replace(/^#+/, ""))
             .filter(tag => tag.length > 0)
     )];
 };

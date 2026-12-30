@@ -69,3 +69,23 @@ export const normalizeTagInput = (rawTag) =>
     .toLowerCase()
     .replace(/^#+/, "");
 
+export const extractHashtagsFromText = (text = "") => {
+  if (!text || typeof text !== "string") return [];
+
+  const withoutUrls = text.replace(/https?:\/\/\S+/gi, " ");
+  const hashtagRegex = /(?:^|[\s(["'])#([\p{L}\p{M}\p{N}_]*\p{L}[\p{L}\p{M}\p{N}_-]*)/gu;
+  const tags = [];
+  const seen = new Set();
+  let match;
+
+  while ((match = hashtagRegex.exec(withoutUrls)) !== null) {
+    const tag = match[1].toLowerCase();
+    if (tag && !seen.has(tag)) {
+      seen.add(tag);
+      tags.push(tag);
+    }
+  }
+
+  return tags;
+};
+
