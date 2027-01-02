@@ -1,26 +1,31 @@
 const crypto = require("crypto");
-const mongoose = require("mongoose");
 const { google } = require("googleapis");
-
-const StorageAccount = require("../models/StorageAccount");
 
 const {
     createOAuth2Client,
     SCOPES,
     REQUIRED_STORAGE_SCOPES
 } = require("../config/googleOAuth");
-
 const {
-    encryptTokens,
-    decryptTokens
-} = require("../services/tokenEncryption");
+    listAccounts,
+    upsertAccount,
+    setPrimaryAccount,
+    removeAccount
+} = require("../services/tokenStoreService");
+const {
+    createGoogleClient,
+    formatGoogleAuthError,
+    revokeGoogleTokens
+} = require("../services/googleAuthService");
+const { deleteKnowledgeHubFolderWithAuth } = require("../services/googleDriveService");
+const { deleteAllAppDataFilesWithAuth } = require("../services/indexService");
+const { isSafeId } = require("../utils/validators");
 
 const getFrontendSettingsUrl = (params = {}) => {
     const baseUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
     const query = new URLSearchParams(params).toString();
     return query ? `${baseUrl}/settings?${query}` : `${baseUrl}/settings`;
 };
-
 
 // 1. Start Google OAuth
 const connectGoogle = (req, res) => {
@@ -36,12 +41,11 @@ const connectGoogle = (req, res) => {
         access_type: "offline",
         prompt: "consent",
         scope: SCOPES,
-        state: state
+        state
     });
 
     return res.redirect(authUrl);
 };
-
 
 // 2. Google OAuth Callback
 const googleCallback = async (req, res) => {
@@ -85,8 +89,6 @@ const googleCallback = async (req, res) => {
         }
 
         const oauth2Client = createOAuth2Client();
-
-        // Exchange authorization code for tokens
         const { tokens } = await oauth2Client.getToken(code);
 
         const grantedScopes = typeof tokens.scope === "string"
@@ -100,21 +102,19 @@ const googleCallback = async (req, res) => {
             return res.redirect(
                 getFrontendSettingsUrl({
                     google: "error",
-                    message: "Missing required Google Drive or Google Docs permissions. Please allow all requested permissions."
+                    message: "Missing required Google Drive, AppData, or Docs permissions. Please allow all requested permissions."
                 })
             );
         }
 
         oauth2Client.setCredentials(tokens);
 
-        // Get Google account email
         const oauth2 = google.oauth2({
             auth: oauth2Client,
             version: "v2"
         });
 
         const { data: userInfo } = await oauth2.userinfo.get();
-
         const email = userInfo.email;
 
         if (!email) {
@@ -126,61 +126,12 @@ const googleCallback = async (req, res) => {
             );
         }
 
-        // Find existing account
-        const existingAccount = await StorageAccount
-            .findOne({
-                userId,
-                email: email.toLowerCase(),
-                provider: "google_drive"
-            })
-            .select("+encryptedTokens");
-
-        // Preserve only the previous refresh_token if Google did not return a new one
-        let previousTokens = {};
-
-        if (existingAccount?.encryptedTokens) {
-            previousTokens = decryptTokens(
-                existingAccount.encryptedTokens
-            );
-        }
-
-        const combinedTokens = {
-            ...(previousTokens.refresh_token ? { refresh_token: previousTokens.refresh_token } : {}),
-            ...tokens
-        };
-
-        const encryptedTokens = encryptTokens(combinedTokens);
-
-        const priority = existingAccount
-            ? existingAccount.priority
-            : (await StorageAccount.countDocuments({ userId })) + 1;
-
-        // Save or update account
-        await StorageAccount.findOneAndUpdate(
-            {
-                userId,
-                email: email.toLowerCase(),
-                provider: "google_drive"
-            },
-            {
-                $set: {
-                    accountName: email,
-                    email: email.toLowerCase(),
-                    encryptedTokens: encryptedTokens,
-                    isActive: true
-                },
-                $setOnInsert: {
-                    userId,
-                    provider: "google_drive",
-                    priority: priority
-                }
-            },
-            {
-                upsert: true,
-                returnDocument: "after",
-                runValidators: true
-            }
-        );
+        await upsertAccount({
+            userId,
+            email,
+            accountName: userInfo.name || email,
+            tokens
+        });
 
         return res.redirect(
             getFrontendSettingsUrl({
@@ -188,7 +139,6 @@ const googleCallback = async (req, res) => {
                 email
             })
         );
-
     } catch (error) {
         console.error("Google OAuth Error:", error.message);
 
@@ -204,13 +154,7 @@ const googleCallback = async (req, res) => {
 // 3. List connected Google storage accounts for the current user
 const getConnectedAccounts = async (req, res) => {
     try {
-        const accounts = await StorageAccount
-            .find({
-                userId: req.user._id,
-                provider: "google_drive"
-            })
-            .sort({ priority: 1, createdAt: 1 })
-            .select("_id provider accountName email isActive priority createdAt updatedAt");
+        const accounts = await listAccounts(req.user._id);
 
         return res.status(200).json({
             success: true,
@@ -226,25 +170,65 @@ const getConnectedAccounts = async (req, res) => {
     }
 };
 
+const performSafeDisconnect = async ({ userId, accountId = null, deleteFiles = false }) => {
+    let cleanupSummary = null;
+
+    if (deleteFiles) {
+        const { auth, account } = await createGoogleClient({ userId, accountId });
+        const appDataDeleted = await deleteAllAppDataFilesWithAuth({ auth });
+        const driveCleanup = await deleteKnowledgeHubFolderWithAuth({
+            auth,
+            userId,
+            accountId: account._id
+        });
+        cleanupSummary = {
+            appDataFilesDeleted: appDataDeleted,
+            driveFilesDeleted: driveCleanup.deletedFilesCount
+        };
+    }
+
+    const removed = await removeAccount({
+        userId,
+        accountId
+    });
+
+    if (!removed) {
+        return null;
+    }
+
+    if (removed.tokens) {
+        await revokeGoogleTokens(removed.tokens).catch((revokeError) => {
+            console.warn("Google token revocation skipped:", revokeError.message);
+        });
+    }
+
+    return {
+        removed,
+        cleanupSummary
+    };
+};
+
 // 4. Disconnect a Google storage account for the current user
 const disconnectGoogleAccount = async (req, res) => {
     try {
         const { id } = req.params;
+        const deleteFiles =
+            req.body?.deleteFiles === true || req.query?.deleteFiles === "true";
 
-        if (!mongoose.isValidObjectId(id)) {
+        if (!isSafeId(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid storage account ID"
             });
         }
 
-        const deleted = await StorageAccount.findOneAndDelete({
-            _id: id,
+        const result = await performSafeDisconnect({
             userId: req.user._id,
-            provider: "google_drive"
+            accountId: id,
+            deleteFiles
         });
 
-        if (!deleted) {
+        if (!result) {
             return res.status(404).json({
                 success: false,
                 message: "Google account not found"
@@ -253,14 +237,18 @@ const disconnectGoogleAccount = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Google account disconnected",
-            accountId: id
+            message: deleteFiles
+                ? "Google account disconnected and KnowledgeHub files permanently deleted"
+                : "Google account disconnected (your KnowledgeHub files were kept)",
+            accountId: id,
+            deleteFiles,
+            ...(result.cleanupSummary ? { cleanup: result.cleanupSummary } : {})
         });
     } catch (error) {
         console.error("Disconnect Google Account Error:", error.message);
         return res.status(500).json({
             success: false,
-            message: "Failed to disconnect Google account"
+            message: formatGoogleAuthError(error) || "Failed to disconnect Google account"
         });
     }
 };
@@ -270,49 +258,29 @@ const setPrimaryGoogleAccount = async (req, res) => {
     try {
         const { id } = req.params;
 
-        if (!mongoose.isValidObjectId(id)) {
+        if (!isSafeId(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid storage account ID"
             });
         }
 
-        const target = await StorageAccount.findOne({
-            _id: id,
+        const updated = await setPrimaryAccount({
             userId: req.user._id,
-            provider: "google_drive"
+            accountId: id
         });
 
-        if (!target) {
+        if (!updated) {
             return res.status(404).json({
                 success: false,
                 message: "Google account not found"
             });
         }
 
-        const otherAccounts = await StorageAccount
-            .find({
-                userId: req.user._id,
-                provider: "google_drive",
-                _id: { $ne: target._id }
-            })
-            .sort({ priority: 1, createdAt: 1 });
-
-        target.priority = 1;
-        target.isActive = true;
-        await target.save();
-
-        await Promise.all(
-            otherAccounts.map((acc, index) => {
-                acc.priority = index + 2;
-                return acc.save();
-            })
-        );
-
         return res.status(200).json({
             success: true,
-            message: `${target.email} is now the primary Google account`,
-            accountId: target._id
+            message: `${updated.email} is now the primary Google account`,
+            accountId: updated._id
         });
     } catch (error) {
         console.error("Set Primary Google Account Error:", error.message);
@@ -326,14 +294,7 @@ const setPrimaryGoogleAccount = async (req, res) => {
 // 6. Spec-aligned Google connection status endpoint
 const getGoogleStatus = async (req, res) => {
     try {
-        const accounts = await StorageAccount
-            .find({
-                userId: req.user._id,
-                provider: "google_drive"
-            })
-            .sort({ priority: 1, createdAt: 1 })
-            .select("_id provider accountName email isActive priority createdAt updatedAt");
-
+        const accounts = await listAccounts(req.user._id);
         const activeAccounts = accounts.filter((acc) => acc.isActive);
 
         return res.status(200).json({
@@ -352,33 +313,27 @@ const getGoogleStatus = async (req, res) => {
     }
 };
 
-// 7. Spec-aligned disconnect endpoint (disconnects specified accountId or primary account)
+// 7. Spec-aligned disconnect endpoint (supports Keep My Files / Delete My Files)
 const disconnectGoogle = async (req, res) => {
     try {
         const accountId = req.body?.accountId || null;
+        const deleteFiles =
+            req.body?.deleteFiles === true || req.query?.deleteFiles === "true";
 
-        if (accountId && !mongoose.isValidObjectId(accountId)) {
+        if (accountId && !isSafeId(accountId)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid storage account ID"
             });
         }
 
-        const target = accountId
-            ? await StorageAccount.findOneAndDelete({
-                _id: accountId,
-                userId: req.user._id,
-                provider: "google_drive"
-            })
-            : await StorageAccount.findOneAndDelete(
-                {
-                    userId: req.user._id,
-                    provider: "google_drive"
-                },
-                { sort: { priority: 1, createdAt: 1 } }
-            );
+        const result = await performSafeDisconnect({
+            userId: req.user._id,
+            accountId,
+            deleteFiles
+        });
 
-        if (!target) {
+        if (!result) {
             return res.status(404).json({
                 success: false,
                 message: "No connected Google account found"
@@ -387,14 +342,18 @@ const disconnectGoogle = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Google account disconnected",
-            accountId: target._id
+            message: deleteFiles
+                ? "Google account disconnected and KnowledgeHub files permanently deleted"
+                : "Google account disconnected (your KnowledgeHub files were kept)",
+            accountId: result.removed.account._id,
+            deleteFiles,
+            ...(result.cleanupSummary ? { cleanup: result.cleanupSummary } : {})
         });
     } catch (error) {
         console.error("Disconnect Google Error:", error.message);
         return res.status(500).json({
             success: false,
-            message: "Failed to disconnect Google account"
+            message: formatGoogleAuthError(error) || "Failed to disconnect Google account"
         });
     }
 };

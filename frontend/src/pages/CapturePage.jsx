@@ -4,10 +4,8 @@ import { useRouter } from "../hooks/useRouter";
 import { useToast } from "../hooks/useToast";
 import { getGoogleAccounts } from "../services/googleService";
 import {
-  archivePost,
   createPost,
   previewPostUrl,
-  updatePost,
 } from "../services/postService";
 import {
   detectPlatformFromUrl,
@@ -87,7 +85,6 @@ export function CapturePage() {
   const [tagDraft, setTagDraft] = useState("");
   const [content, setContent] = useState("");
   const [images, setImages] = useState([]);
-  const [imageUrlDraft, setImageUrlDraft] = useState("");
 
   const [extracting, setExtracting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -145,7 +142,6 @@ export function CapturePage() {
     setTagDraft("");
     setContent("");
     setImages([]);
-    setImageUrlDraft("");
     setPreviewNotice(null);
     setDuplicatePost(null);
     setFormError("");
@@ -290,90 +286,6 @@ export function CapturePage() {
     return tags;
   };
 
-  const handleImageFilesChange = async (event) => {
-    const files = Array.from(event.target.files || []);
-    event.target.value = "";
-    if (!files.length) return;
-
-    const remainingSlots = Math.max(0, 10 - images.length);
-    if (remainingSlots === 0) {
-      addToast("Maximum 10 images per post", "error");
-      return;
-    }
-
-    const validFiles = files.slice(0, remainingSlots).filter((file) => {
-      if (!file.type.startsWith("image/")) {
-        addToast(`Skipped non-image file: ${file.name}`, "error");
-        return false;
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        addToast(`Image exceeds 10 MB limit: ${file.name}`, "error");
-        return false;
-      }
-      return true;
-    });
-
-    const readAsDataUrl = (file) =>
-      new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () =>
-          resolve({
-            url: "",
-            dataUrl: typeof reader.result === "string" ? reader.result : "",
-            mimeType: file.type,
-            fileName: file.name,
-          });
-        reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
-        reader.readAsDataURL(file);
-      });
-
-    try {
-      const loaded = await Promise.all(
-        validFiles.map(async (file) => {
-          const normalized = await readAsDataUrl(file).then(normalizeImageForGoogleDocs);
-          const markerId = String(nextMarkerIdRef.current);
-          nextMarkerIdRef.current += 1;
-          return { ...normalized, markerId };
-        })
-      );
-      setImages((prev) => [...prev, ...loaded]);
-    } catch (err) {
-      addToast(err.message || "Failed to read selected image", "error");
-    }
-  };
-
-  const handleAddImageUrl = () => {
-    const trimmed = imageUrlDraft.trim();
-    if (!trimmed) return;
-
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        addToast("Image URL must use HTTP or HTTPS", "error");
-        return;
-      }
-      if (images.length >= 10) {
-        addToast("Maximum 10 images per post", "error");
-        return;
-      }
-      const markerId = String(nextMarkerIdRef.current);
-      nextMarkerIdRef.current += 1;
-      setImages((prev) => [
-        ...prev,
-        {
-          markerId,
-          url: parsed.toString(),
-          dataUrl: "",
-          mimeType: "",
-          fileName: "",
-        },
-      ]);
-      setImageUrlDraft("");
-    } catch {
-      addToast("Enter a valid HTTP or HTTPS image URL", "error");
-    }
-  };
-
   const handleRemoveImage = (indexToRemove) => {
     const removed = images[indexToRemove];
     setImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
@@ -446,44 +358,33 @@ export function CapturePage() {
     }
 
     if (!trimmedContent) {
-      setFormError("Post content is required to create the Google Docs archive.");
+      setFormError("Post content is required to save to Google Docs.");
       return;
     }
 
     setSubmitting(true);
     try {
-      const metadataPayload = {
+      const created = await createPost({
         title: trimmedTitle,
         content: trimmedContent,
-        category: category.trim() || "Uncategorized",
+        sourceType: platform,
+        sourceUrl: trimmedUrl || null,
         tags: finalTags,
         images,
-        source: {
-          platform,
-          url: trimmedUrl || null,
-        },
-      };
+        accountId: selectedAccountId || null,
+      });
 
-      let postId = savedPostId;
-      if (!postId) {
-        const created = await createPost(metadataPayload);
-        postId = created.data?._id;
-        setSavedPostId(postId);
-      } else {
-        await updatePost(postId, metadataPayload);
-      }
-
-      const archived = await archivePost(
-        postId,
-        trimmedContent,
-        selectedAccountId || null,
-        images
-      );
-      setArchivedResult(archived.data);
-      addToast("Post archived to Google Docs");
+      const saved = created.data;
+      setSavedPostId(saved?.id || saved?._id || null);
+      setArchivedResult({
+        postId: saved?.id || saved?._id,
+        title: saved?.title || trimmedTitle,
+        documentUrl: saved?.storage?.documentUrl || null,
+      });
+      addToast("Post saved to Google Drive & KnowledgeHub index");
     } catch (err) {
-      setFormError(err.message || "Failed to archive post");
-      addToast(err.message || "Archive failed", "error");
+      setFormError(err.message || "Failed to save post");
+      addToast(err.message || "Save failed", "error");
     } finally {
       setSubmitting(false);
     }
@@ -523,8 +424,18 @@ export function CapturePage() {
                 className="btn btn-primary"
                 onClick={() => navigate(`/posts/${archivedResult.postId}`)}
               >
-                Read Archived Post
+                Read Saved Post
               </button>
+            )}
+            {archivedResult.documentUrl && (
+              <a
+                href={archivedResult.documentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+              >
+                Open in Google Docs ↗
+              </a>
             )}
             <button
               type="button"
@@ -723,81 +634,66 @@ export function CapturePage() {
                 />
               </div>
 
-              <div className="form-group">
-                <label className="form-label" htmlFor="capture-images-file">
-                  Post Images (Embedded in Google Docs at marker position)
-                </label>
-                <p style={{ margin: "0 0 8px", fontSize: "12px", color: "var(--text-secondary)" }}>
-                  Place <code>[[image:1]]</code>, <code>[[image:2]]</code>, etc. in Post Content—or click inside Post Content and press <strong>Insert at cursor</strong>—to embed each image at that exact spot (top, middle, or bottom). Images without a marker are added at the end.
-                </p>
+              {images.length > 0 && (() => {
+                const isMarkerInContent = (markerId) => {
+                  const escaped = String(markerId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                  return new RegExp(`\\[\\[image:${escaped}\\]\\]`).test(content);
+                };
+                const placedCount = images.filter((img, idx) =>
+                  isMarkerInContent(img.markerId || String(idx + 1))
+                ).length;
 
-                {images.length > 0 && (
-                  <div className="capture-image-list">
-                    {images.map((img, idx) => {
-                      const markerId = img.markerId || String(idx + 1);
-                      return (
-                        <div key={`${img.url || img.fileName || "img"}-${markerId}-${idx}`} className="capture-image-card">
-                          <span className="capture-image-badge">[[image:{markerId}]]</span>
-                          <img
-                            src={img.dataUrl || img.url}
-                            alt={img.fileName || `Post image ${idx + 1}`}
-                            referrerPolicy="no-referrer"
-                          />
-                          <div className="capture-image-actions">
-                            <button
-                              type="button"
-                              className="capture-image-insert"
-                              onClick={() => insertMarkerAtCursor(markerId)}
-                            >
-                              Insert at cursor
-                            </button>
-                            <button
-                              type="button"
-                              className="capture-image-remove"
-                              onClick={() => handleRemoveImage(idx)}
-                              aria-label={`Remove image ${idx + 1}`}
-                            >
-                              Remove
-                            </button>
+                return (
+                  <div className="form-group">
+                    <span className="form-label">
+                      Extracted Images ({placedCount}/{images.length} placed in post)
+                    </span>
+                    <p style={{ margin: "0 0 8px", fontSize: "12px", color: "var(--text-secondary)" }}>
+                      Place <code>[[image:1]]</code>, <code>[[image:2]]</code>, etc. in Post Content—or click inside Post Content and press <strong>Insert at cursor</strong>—to embed each image at that exact spot. Images without a marker are added at the end.
+                    </p>
+
+                    <div className="capture-image-list">
+                      {images.map((img, idx) => {
+                        const markerId = img.markerId || String(idx + 1);
+                        const isIncluded = isMarkerInContent(markerId);
+                        return (
+                          <div
+                            key={`${img.url || img.fileName || "img"}-${markerId}-${idx}`}
+                            className={`capture-image-card ${isIncluded ? "included" : ""}`}
+                          >
+                            <span className="capture-image-badge">[[image:{markerId}]]</span>
+                            <img
+                              src={img.dataUrl || img.url}
+                              alt={img.fileName || `Post image ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                            />
+                            <div className={`capture-image-status ${isIncluded ? "included" : ""}`}>
+                              {isIncluded ? "✓ Included in post" : "Not placed (adds at end)"}
+                            </div>
+                            <div className="capture-image-actions">
+                              <button
+                                type="button"
+                                className="capture-image-insert"
+                                onClick={() => insertMarkerAtCursor(markerId)}
+                              >
+                                Insert at cursor
+                              </button>
+                              <button
+                                type="button"
+                                className="capture-image-remove"
+                                onClick={() => handleRemoveImage(idx)}
+                                aria-label={`Remove image ${idx + 1}`}
+                              >
+                                Remove
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
-
-                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
-                  <label className="btn btn-secondary" htmlFor="capture-images-file" style={{ cursor: "pointer" }}>
-                    + Upload Image
-                  </label>
-                  <input
-                    id="capture-images-file"
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleImageFilesChange}
-                    style={{ display: "none" }}
-                  />
-
-                  <input
-                    type="url"
-                    className="form-input"
-                    style={{ flex: 1, minWidth: "220px" }}
-                    placeholder="Or paste an image URL (https://...)"
-                    value={imageUrlDraft}
-                    onChange={(e) => setImageUrlDraft(e.target.value)}
-                    aria-label="Image URL"
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={handleAddImageUrl}
-                    disabled={!imageUrlDraft.trim()}
-                  >
-                    Add Image URL
-                  </button>
-                </div>
-              </div>
+                );
+              })()}
 
               <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "6px" }}>
                 <button

@@ -38,7 +38,7 @@ const parseOauthNotice = (search) => {
 };
 
 export function SettingsPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { search, navigate } = useRouter();
   const { addToast } = useToast();
 
@@ -48,6 +48,8 @@ export function SettingsPage() {
   const [oauthNotice] = useState(() => parseOauthNotice(search));
   const [disconnectingId, setDisconnectingId] = useState(null);
   const [promotingId, setPromotingId] = useState(null);
+  const [pendingDisconnect, setPendingDisconnect] = useState(null);
+  const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
 
   const loadAccounts = useCallback(async () => {
     setLoadingAccounts(true);
@@ -106,6 +108,7 @@ export function SettingsPage() {
     try {
       await setPrimaryGoogleAccount(account._id);
       await loadAccounts();
+      await refreshUser();
       addToast(`${account.email} set as primary storage account`, "success");
     } catch (error) {
       setAccountsError(error.message || "Failed to update primary Google account");
@@ -114,16 +117,42 @@ export function SettingsPage() {
     }
   };
 
-  const handleDisconnect = async (account) => {
+  const handleStartDisconnect = (account) => {
+    setPendingDisconnect(account);
+    setConfirmPermanentDelete(false);
+    setAccountsError("");
+  };
+
+  const handleCancelDisconnect = () => {
+    setPendingDisconnect(null);
+    setConfirmPermanentDelete(false);
+  };
+
+  const handleConfirmDisconnect = async (deleteFiles) => {
+    if (!pendingDisconnect) return;
+
+    const account = pendingDisconnect;
     setDisconnectingId(account._id);
     setAccountsError("");
 
     try {
-      await disconnectGoogleAccount(account._id);
+      const res = await disconnectGoogleAccount(account._id, { deleteFiles });
       setAccounts((prev) => prev.filter((item) => item._id !== account._id));
-      addToast(`Disconnected ${account.email}`, "success");
+      await refreshUser();
+      setPendingDisconnect(null);
+      setConfirmPermanentDelete(false);
+      addToast(
+        res?.message ||
+          (deleteFiles
+            ? `Disconnected ${account.email} and deleted KnowledgeHub files`
+            : `Disconnected ${account.email} (files kept in Google Drive)`),
+        "success"
+      );
     } catch (error) {
-      setAccountsError(error.message || "Failed to disconnect Google account");
+      setAccountsError(
+        error.message ||
+          "Failed to disconnect Google account. Credentials were kept so you can retry."
+      );
     } finally {
       setDisconnectingId(null);
     }
@@ -289,13 +318,94 @@ export function SettingsPage() {
                       type="button"
                       className="btn btn-secondary"
                       disabled={disconnectingId === account._id || promotingId === account._id}
-                      onClick={() => handleDisconnect(account)}
+                      onClick={() => handleStartDisconnect(account)}
                     >
-                      {disconnectingId === account._id ? "Disconnecting..." : "Disconnect"}
+                      {disconnectingId === account._id ? "Removing..." : "Remove Google Drive"}
                     </button>
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {pendingDisconnect && (
+            <div
+              className="card"
+              style={{
+                marginBottom: "16px",
+                borderColor: confirmPermanentDelete ? "#fca5a5" : "var(--border-strong)",
+                background: confirmPermanentDelete ? "#fef2f2" : "var(--bg-subtle)",
+              }}
+            >
+              {!confirmPermanentDelete ? (
+                <>
+                  <h3 style={{ margin: "0 0 6px", fontSize: "15px" }}>
+                    Remove Google Drive ({pendingDisconnect.email})
+                  </h3>
+                  <p style={{ margin: "0 0 12px", fontSize: "13px", color: "var(--text-secondary)" }}>
+                    Do you want to keep the files you previously saved using Knowledge Hub?
+                  </p>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={disconnectingId === pendingDisconnect._id}
+                      onClick={() => handleConfirmDisconnect(false)}
+                    >
+                      {disconnectingId === pendingDisconnect._id
+                        ? "Disconnecting..."
+                        : "YES — Keep My Files"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ color: "var(--danger)", borderColor: "#fca5a5" }}
+                      disabled={disconnectingId === pendingDisconnect._id}
+                      onClick={() => setConfirmPermanentDelete(true)}
+                    >
+                      NO — Delete My Files
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={disconnectingId === pendingDisconnect._id}
+                      onClick={handleCancelDisconnect}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h3 style={{ margin: "0 0 6px", fontSize: "15px", color: "var(--danger)" }}>
+                    Confirm Permanent Deletion
+                  </h3>
+                  <p style={{ margin: "0 0 12px", fontSize: "13px", color: "var(--text-secondary)" }}>
+                    Are you sure you want to permanently delete all files previously saved by Knowledge Hub from your Google Drive? This action cannot be easily undone.
+                  </p>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ background: "var(--danger)" }}
+                      disabled={disconnectingId === pendingDisconnect._id}
+                      onClick={() => handleConfirmDisconnect(true)}
+                    >
+                      {disconnectingId === pendingDisconnect._id
+                        ? "Deleting & Disconnecting..."
+                        : "Permanently Delete"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={disconnectingId === pendingDisconnect._id}
+                      onClick={handleCancelDisconnect}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 

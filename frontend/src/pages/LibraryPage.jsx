@@ -5,79 +5,45 @@ import { PostCard } from "../components/PostCard";
 import { usePosts } from "../hooks/usePosts";
 import { useRouter } from "../hooks/useRouter";
 
-const STATUS_TABS = [
-  { value: "", label: "All" },
-  { value: "archived", label: "Synced to Docs" },
-  { value: "pending", label: "Pending" },
-  { value: "failed", label: "Failed" },
-];
-
 export function LibraryPage() {
   const { search, navigate } = useRouter();
-  const [statusFilter, setStatusFilter] = useState("");
   const [platformFilter, setPlatformFilter] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [showHiddenArchived, setShowHiddenArchived] = useState(false);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [tagMode, setTagMode] = useState("OR");
   const [sortOrder, setSortOrder] = useState("newest");
   const [page, setPage] = useState(1);
 
-  const { activeTagQuery, activeKeywordQuery, activeCategoryQuery } = useMemo(() => {
+  const activeTagQuery = useMemo(() => {
     const params = new URLSearchParams(search);
-    return {
-      activeTagQuery: (params.get("tag") || "").trim(),
-      activeKeywordQuery: (params.get("q") || "").trim(),
-      activeCategoryQuery: (params.get("category") || "").trim(),
-    };
+    return (params.get("tag") || "").trim();
   }, [search]);
 
   const { posts, totalPosts, totalPages, loading, error, refetch } = usePosts({
     tagQuery: activeTagQuery,
-    keywordQuery: activeKeywordQuery,
-    category: activeCategoryQuery,
+    mode: tagMode,
     page,
     limit: 12,
-    status: statusFilter,
     platform: platformFilter,
     favorite: favoritesOnly,
-    archived: showHiddenArchived ? "true" : "false",
-    dateFrom,
-    dateTo,
     sort: sortOrder,
   });
 
   const hasActiveFilters = Boolean(
     activeTagQuery ||
-      activeKeywordQuery ||
-      activeCategoryQuery ||
-      statusFilter ||
       platformFilter ||
       favoritesOnly ||
-      showHiddenArchived ||
-      dateFrom ||
-      dateTo ||
       sortOrder !== "newest"
   );
 
   const clearAllFilters = () => {
-    setStatusFilter("");
     setPlatformFilter("");
     setFavoritesOnly(false);
-    setShowHiddenArchived(false);
-    setDateFrom("");
-    setDateTo("");
     setSortOrder("newest");
     setPage(1);
-    if (activeTagQuery || activeKeywordQuery || activeCategoryQuery) {
+    if (activeTagQuery) {
       navigate("/library");
     }
   };
-
-  const subtitleParts = [];
-  if (activeTagQuery) subtitleParts.push(`tags: ${activeTagQuery}`);
-  if (activeKeywordQuery) subtitleParts.push(`search: "${activeKeywordQuery}"`);
-  if (activeCategoryQuery) subtitleParts.push(`category: ${activeCategoryQuery}`);
 
   return (
     <div>
@@ -85,8 +51,8 @@ export function LibraryPage() {
         <div>
           <h1 className="page-title">Knowledge Library</h1>
           <p className="page-subtitle">
-            {subtitleParts.length > 0
-              ? `Filtering by ${subtitleParts.join(" • ")} (${totalPosts} found)`
+            {activeTagQuery
+              ? `Searching by tags: ${activeTagQuery} (${totalPosts} found)`
               : `Browse and read your saved posts (${totalPosts} total).`}
           </p>
         </div>
@@ -112,75 +78,49 @@ export function LibraryPage() {
       </div>
 
       <div className="filter-bar">
-        <div className="filter-pills" role="group" aria-label="Filter by archive status">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab.value || "all"}
-              type="button"
-              className={`filter-pill ${statusFilter === tab.value ? "active" : ""}`}
-              onClick={() => {
-                setStatusFilter(tab.value);
+        <div className="filter-controls" style={{ width: "100%", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            <select
+              className="filter-select"
+              value={platformFilter}
+              onChange={(e) => {
+                setPlatformFilter(e.target.value);
                 setPage(1);
               }}
+              aria-label="Filter by source platform"
             >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+              <option value="">All Platforms</option>
+              <option value="facebook">Facebook</option>
+              <option value="telegram">Telegram</option>
+              <option value="website">Website</option>
+              <option value="other">Other</option>
+            </select>
 
-        <div className="filter-controls">
-          <select
-            className="filter-select"
-            value={platformFilter}
-            onChange={(e) => {
-              setPlatformFilter(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Filter by source platform"
-          >
-            <option value="">All Platforms</option>
-            <option value="facebook">Facebook</option>
-            <option value="telegram">Telegram</option>
-            <option value="website">Website</option>
-            <option value="other">Other</option>
-          </select>
+            <select
+              className="filter-select"
+              value={sortOrder}
+              onChange={(e) => {
+                setSortOrder(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Sort posts"
+            >
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+            </select>
 
-          <select
-            className="filter-select"
-            value={sortOrder}
-            onChange={(e) => {
-              setSortOrder(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Sort posts"
-          >
-            <option value="newest">Newest First</option>
-            <option value="oldest">Oldest First</option>
-          </select>
-
-          <input
-            type="date"
-            className="filter-select"
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Filter from date"
-            title="From date"
-          />
-
-          <input
-            type="date"
-            className="filter-select"
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Filter to date"
-            title="To date"
-          />
+            {activeTagQuery && (
+              <select
+                className="filter-select"
+                value={tagMode}
+                onChange={(e) => setTagMode(e.target.value)}
+                aria-label="Tag match mode"
+              >
+                <option value="OR">Match Any Tag (OR)</option>
+                <option value="AND">Match All Tags (AND)</option>
+              </select>
+            )}
+          </div>
 
           <button
             type="button"
@@ -191,17 +131,6 @@ export function LibraryPage() {
             }}
           >
             ★ Favorites
-          </button>
-
-          <button
-            type="button"
-            className={`filter-pill ${showHiddenArchived ? "active" : ""}`}
-            onClick={() => {
-              setShowHiddenArchived((prev) => !prev);
-              setPage(1);
-            }}
-          >
-            Archived
           </button>
         </div>
       </div>
@@ -222,7 +151,7 @@ export function LibraryPage() {
           title={hasActiveFilters ? "No matching posts found" : "Your library is empty"}
           description={
             hasActiveFilters
-              ? "Try adjusting your search or filters to see more posts."
+              ? "Try adjusting your tag search or filters to see more posts."
               : "Capture a post to start building your personal knowledge library."
           }
           action={
@@ -250,10 +179,9 @@ export function LibraryPage() {
           <div className="post-list">
             {posts.map((post) => (
               <PostCard
-                key={post._id}
+                key={post.id || post._id}
                 post={post}
-                showFullContent
-                onOpenPost={(item) => navigate(`/posts/${item._id}`)}
+                onOpenPost={(item) => navigate(`/posts/${item.id || item._id}`)}
                 onTagClick={(tag) => {
                   setPage(1);
                   navigate(`/library?tag=${encodeURIComponent(tag)}`);
@@ -262,7 +190,7 @@ export function LibraryPage() {
             ))}
           </div>
 
-          {!activeTagQuery && !activeKeywordQuery && totalPages > 1 && (
+          {!activeTagQuery && totalPages > 1 && (
             <div className="pagination-bar">
               <button
                 type="button"

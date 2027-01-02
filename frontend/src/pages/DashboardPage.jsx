@@ -224,7 +224,7 @@ export function DashboardPage() {
 
               {!stats?.topTags?.length ? (
                 <p style={{ margin: 0, fontSize: "14px", color: "var(--text-secondary)" }}>
-                  Tags will appear here as you archive posts.
+                  Tags will appear here as you save posts.
                 </p>
               ) : (
                 <div className="tag-list">
@@ -237,38 +237,6 @@ export function DashboardPage() {
                         navigate(`/library?tag=${encodeURIComponent(tag)}`)
                       }
                     />
-                  ))}
-                </div>
-              )}
-
-              <hr style={{ border: "none", borderTop: "1px solid var(--border-color)", margin: "18px 0" }} />
-
-              <h3 style={{ margin: "0 0 10px", fontSize: "14px" }}>Categories</h3>
-              {!stats?.categories?.length ? (
-                <p style={{ margin: 0, fontSize: "13px", color: "var(--text-secondary)" }}>
-                  No categories yet.
-                </p>
-              ) : (
-                <div style={{ display: "grid", gap: "6px" }}>
-                  {stats.categories.slice(0, 8).map(({ category, count }) => (
-                    <button
-                      key={category}
-                      type="button"
-                      className="link-btn"
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: "13px",
-                        fontWeight: 500,
-                        color: "var(--text-primary)",
-                      }}
-                      onClick={() =>
-                        navigate(`/library?category=${encodeURIComponent(category)}`)
-                      }
-                    >
-                      <span>{category}</span>
-                      <span style={{ color: "var(--text-muted)" }}>{count}</span>
-                    </button>
                   ))}
                 </div>
               )}

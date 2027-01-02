@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getPostContent } from "../services/postService";
+import { getFileUrl, getPostContent, getPostDocImageUrl } from "../services/postService";
 import { formatDate, formatPlatformLabel } from "../utils/formatters";
 import { RichPostContent } from "./RichPostContent";
 import { StatusBadge } from "./StatusBadge";
@@ -11,15 +11,58 @@ const stripTrailingSourceLine = (text, sourceUrl) => {
   return text.endsWith(suffix) ? text.slice(0, -suffix.length).trim() : text;
 };
 
+const extractDocContentAndImages = (docData, postId, sourceUrl) => {
+  const paragraphs = Array.isArray(docData?.paragraphs) ? docData.paragraphs : [];
+  if (paragraphs.length === 0) {
+    return {
+      text: stripTrailingSourceLine(docData?.text || "", sourceUrl),
+      images: [],
+    };
+  }
+
+  const lines = [];
+  const docImages = [];
+  let imageCounter = 0;
+
+  for (const para of paragraphs) {
+    const lineText = para.text || "";
+    if (sourceUrl && lineText.trim() === `Source: ${sourceUrl}`) {
+      continue;
+    }
+    if (lineText.trim()) {
+      lines.push(lineText);
+    }
+    if (Array.isArray(para.images)) {
+      for (const img of para.images) {
+        imageCounter += 1;
+        const markerId = String(imageCounter);
+        lines.push(`[[image:${markerId}]]`);
+        docImages.push({
+          markerId,
+          url: getPostDocImageUrl(postId, img.objectId, imageCounter - 1),
+          fileName: img.alt || `Embedded image ${imageCounter}`,
+        });
+      }
+    }
+  }
+
+  return {
+    text: lines.join("\n\n").trim(),
+    images: docImages,
+  };
+};
+
 export function PostCard({
   post,
   onTagClick,
   onOpenPost,
   showFullContent = false,
 }) {
+  const postId = post.id || post._id;
   const tags = Array.isArray(post.tags) ? post.tags : [];
+  const imageFileIds = Array.isArray(post.imageFileIds) ? post.imageFileIds : [];
   const shouldFetchRemote =
-    showFullContent && !post.content && Boolean(post.storage?.documentId);
+    showFullContent && !post.content && Boolean(post.storage?.documentId || post.googleDocId);
 
   const [remoteState, setRemoteState] = useState(null);
 
@@ -30,35 +73,51 @@ export function PostCard({
 
     let active = true;
 
-    getPostContent(post._id)
+    getPostContent(postId)
       .then((res) => {
         if (!active) return;
-        const rawText = res?.data?.text || "";
+        const extracted = extractDocContentAndImages(
+          res?.data,
+          postId,
+          post.source?.url || post.sourceUrl
+        );
         setRemoteState({
-          postId: post._id,
-          text: stripTrailingSourceLine(rawText, post.source?.url),
+          postId,
+          text: extracted.text,
+          docImages: extracted.images,
           error: "",
         });
       })
       .catch((err) => {
         if (!active) return;
         setRemoteState({
-          postId: post._id,
+          postId,
           text: "",
-          error: err.message || "Unable to load archived content from Google Docs.",
+          docImages: [],
+          error: err.message || "Unable to load content from Google Docs.",
         });
       });
 
     return () => {
       active = false;
     };
-  }, [post._id, post.source?.url, shouldFetchRemote]);
+  }, [post.source?.url, post.sourceUrl, postId, shouldFetchRemote]);
 
-  const isRemoteForCurrentPost = remoteState?.postId === post._id;
+  const isRemoteForCurrentPost = remoteState?.postId === postId;
   const loadingRemote = shouldFetchRemote && !isRemoteForCurrentPost;
   const remoteError = isRemoteForCurrentPost ? remoteState.error : "";
   const resolvedContent =
     post.content || (isRemoteForCurrentPost ? remoteState.text : "");
+
+  const cardImages =
+    isRemoteForCurrentPost && remoteState.docImages?.length > 0
+      ? remoteState.docImages
+      : Array.isArray(post.images) && post.images.length > 0
+        ? post.images
+        : imageFileIds.map((fileId, idx) => ({
+            url: getFileUrl(fileId),
+            fileName: `Image ${idx + 1}`,
+          }));
 
   return (
     <article className="post-item">
@@ -101,11 +160,11 @@ export function PostCard({
             <p className="post-card-content-muted">Loading full content...</p>
           ) : remoteError ? (
             <p className="post-card-content-muted">{remoteError}</p>
-          ) : resolvedContent || (Array.isArray(post.images) && post.images.length > 0) ? (
+          ) : resolvedContent || cardImages.length > 0 ? (
             <RichPostContent
-              postId={post._id}
+              postId={postId}
               content={resolvedContent}
-              images={post.images}
+              images={cardImages}
             />
           ) : (
             <p className="post-card-content-muted">No post content saved yet.</p>

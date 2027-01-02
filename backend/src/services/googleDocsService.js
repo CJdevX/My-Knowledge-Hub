@@ -4,6 +4,10 @@ const { google } = require("googleapis");
 const {
     createGoogleClient
 } = require("./googleAuthService");
+const {
+    ensureKnowledgeHubFoldersWithAuth,
+    moveFileToFolder
+} = require("./googleDriveService");
 
 const DOCS_SUPPORTED_IMAGE_TYPES = new Set([
     "image/jpeg",
@@ -231,6 +235,9 @@ const createGoogleDocument = async ({
     title,
     content,
     sourceUrl = "",
+    sourceType = "other",
+    tags = [],
+    postId = "",
     images = [],
     userId,
     accountId = null
@@ -244,13 +251,23 @@ const createGoogleDocument = async ({
         throw new Error("Document content is required");
     }
 
-    // Get authenticated Google client
+    // Get authenticated Google client and ensure KnowledgeHub/Posts folder exists
     const { auth, account } =
         await createGoogleClient({ userId, accountId });
+
+    const folders = await ensureKnowledgeHubFoldersWithAuth({
+        auth,
+        userId,
+        accountId: account._id
+    });
 
     // Initialize Google Docs API
     const docs = google.docs({
         version: "v1",
+        auth
+    });
+    const drive = google.drive({
+        version: "v3",
         auth
     });
 
@@ -268,6 +285,27 @@ const createGoogleDocument = async ({
     }
 
     try {
+        // Place the document inside KnowledgeHub/Posts and attach recovery metadata
+        await moveFileToFolder({
+            auth,
+            fileId: documentId,
+            targetFolderId: folders.postsFolderId
+        });
+
+        const appProperties = {
+            ...(postId ? { postId: String(postId) } : {}),
+            ...(sourceType ? { sourceType: String(sourceType) } : {}),
+            ...(sourceUrl ? { sourceUrl: String(sourceUrl).slice(0, 120) } : {}),
+            ...(Array.isArray(tags) && tags.length > 0 ? { tags: JSON.stringify(tags).slice(0, 120) } : {})
+        };
+        if (Object.keys(appProperties).length > 0) {
+            await drive.files.update({
+                fileId: documentId,
+                requestBody: { appProperties }
+            }).catch((propErr) => {
+                console.warn("Failed to set Google Doc appProperties:", propErr.message);
+            });
+        }
         // Insert ordered text and image segments at their exact intended positions
         const segments = buildDocumentSegments(content, images, sourceUrl);
         let hasInsertedContent = false;
@@ -535,26 +573,6 @@ const getGoogleDocInlineImageBuffer = async ({
     }
 };
 
-const getGoogleDriveFileBuffer = async ({ fileId, userId, accountId = null }) => {
-    if (!fileId) {
-        throw new Error("Drive file ID is required");
-    }
-
-    const { auth } = await createGoogleClient({ userId, accountId });
-
-    const drive = google.drive({
-        version: "v3",
-        auth
-    });
-
-    const response = await drive.files.get(
-        { fileId, alt: "media" },
-        { responseType: "arraybuffer" }
-    );
-
-    return Buffer.from(response.data);
-};
-
 module.exports = {
     createGoogleDocument,
     updateGoogleDocumentContent,
@@ -562,6 +580,5 @@ module.exports = {
     getGoogleDocumentContent,
     getGoogleDocInlineImageBuffer,
     extractTextFromGoogleDoc,
-    buildDocumentSegments,
-    getGoogleDriveFileBuffer
+    buildDocumentSegments
 };

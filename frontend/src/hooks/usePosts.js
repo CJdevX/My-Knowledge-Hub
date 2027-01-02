@@ -3,16 +3,11 @@ import { getPosts, searchPostsByTags } from "../services/postService";
 
 export const usePosts = ({
   tagQuery = "",
-  keywordQuery = "",
+  mode = "OR",
   page = 1,
   limit = 20,
-  status = "",
-  category = "",
   platform = "",
   favorite = false,
-  archived = "",
-  dateFrom = "",
-  dateTo = "",
   sort = "newest",
   enabled = true,
 } = {}) => {
@@ -36,16 +31,11 @@ export const usePosts = ({
 
     let active = true;
     const trimmedTag = tagQuery.trim();
-    const trimmedKeyword = keywordQuery.trim();
     const filters = {
-      status,
-      category,
       platform,
       favorite,
-      archived,
-      dateFrom,
-      dateTo,
       sort,
+      mode,
     };
 
     Promise.resolve()
@@ -55,11 +45,8 @@ export const usePosts = ({
           setError(null);
         }
 
-        if (trimmedTag || trimmedKeyword) {
-          return searchPostsByTags(trimmedTag, {
-            ...filters,
-            ...(trimmedKeyword ? { q: trimmedKeyword } : {}),
-          }).then((res) => ({
+        if (trimmedTag) {
+          return searchPostsByTags(trimmedTag, filters).then((res) => ({
             list: res.data || [],
             total: res.count ?? (res.data || []).length,
             pages: 1,
@@ -93,22 +80,7 @@ export const usePosts = ({
     return () => {
       active = false;
     };
-  }, [
-    archived,
-    category,
-    dateFrom,
-    dateTo,
-    enabled,
-    favorite,
-    keywordQuery,
-    limit,
-    page,
-    platform,
-    reloadToken,
-    sort,
-    status,
-    tagQuery,
-  ]);
+  }, [enabled, favorite, limit, mode, page, platform, reloadToken, sort, tagQuery]);
 
   return {
     posts,

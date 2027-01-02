@@ -7,13 +7,9 @@ const {
     searchPostsByTags,
     getSinglePost,
     updatePost,
-    deletePost,
-    archiveLibraryPost,
-    restoreLibraryPost,
-    getPostImage
+    deletePost
 } = require("../controllers/postControllers");
 const {
-    archivePost,
     getArchivedPostContent,
     getArchivedDocInlineImage
 } = require("../controllers/archiveController");
@@ -28,11 +24,7 @@ router.get("/search", searchPostsByTags);
 router.get("/:id", getSinglePost);
 router.get("/:id/content", getArchivedPostContent);
 router.get("/:id/doc-images/:objectId", getArchivedDocInlineImage);
-router.get("/:id/images/:imageId", getPostImage);
 router.put("/:id", updatePost);
-router.patch("/:id/archive", archiveLibraryPost);
-router.patch("/:id/restore", restoreLibraryPost);
 router.delete("/:id", deletePost);
-router.post("/:id/archive", archivePost);
 
 module.exports = router;

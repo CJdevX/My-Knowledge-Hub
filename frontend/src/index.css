@@ -817,6 +817,25 @@ textarea {
   position: relative;
 }
 
+.capture-image-card.included {
+  border-color: #22c55e;
+}
+
+.capture-image-status {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.capture-image-status.included {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
 .capture-image-badge {
   position: absolute;
   top: 6px;

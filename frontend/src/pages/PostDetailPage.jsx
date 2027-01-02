@@ -8,19 +8,16 @@ import { TagEditor } from "../components/TagEditor";
 import { useRouter } from "../hooks/useRouter";
 import { useToast } from "../hooks/useToast";
 import {
-  archiveLibraryPost,
-  archivePost,
   deletePost,
+  getFileUrl,
   getPostById,
   getPostContent,
   getPostDocImageUrl,
-  getPostImageUrl,
-  restoreLibraryPost,
   updatePost,
 } from "../services/postService";
 import { formatDate, formatPlatformLabel, normalizeTagInput } from "../utils/formatters";
 
-function DocInlineImage({ postId, docImage, fallbackPostImage, fallbackIndex, alt }) {
+function DocInlineImage({ postId, docImage, fallbackFileUrl, fallbackIndex, alt }) {
   const candidates = [];
   if (postId && docImage?.objectId) {
     candidates.push({
@@ -28,14 +25,8 @@ function DocInlineImage({ postId, docImage, fallbackPostImage, fallbackIndex, al
       isApi: true,
     });
   }
-  if (postId && fallbackPostImage?._id) {
-    candidates.push({
-      src: getPostImageUrl(postId, fallbackPostImage._id),
-      isApi: true,
-    });
-  }
-  if (fallbackPostImage?.url) {
-    candidates.push({ src: fallbackPostImage.url, isApi: false });
+  if (fallbackFileUrl) {
+    candidates.push({ src: fallbackFileUrl, isApi: true });
   }
   if (docImage?.uri) {
     candidates.push({ src: docImage.uri, isApi: false });
@@ -52,8 +43,8 @@ function DocInlineImage({ postId, docImage, fallbackPostImage, fallbackIndex, al
     return (
       <div className="post-image-fallback reader-inline-image">
         <span>Embedded image preview unavailable.</span>
-        {docImage?.uri && (
-          <a href={docImage.uri} target="_blank" rel="noopener noreferrer">
+        {fallbackFileUrl && (
+          <a href={fallbackFileUrl} target="_blank" rel="noopener noreferrer">
             Open image ↗
           </a>
         )}
@@ -79,7 +70,7 @@ function DocInlineImage({ postId, docImage, fallbackPostImage, fallbackIndex, al
   );
 }
 
-function DocumentParagraph({ item, postId, postImages = [], imageOffset = 0 }) {
+function DocumentParagraph({ item, postId, imageFileIds = [], imageOffset = 0 }) {
   const text = item.text || "";
   const inlineImages = Array.isArray(item.images) ? item.images : [];
 
@@ -111,12 +102,13 @@ function DocumentParagraph({ item, postId, postImages = [], imageOffset = 0 }) {
       {renderText()}
       {inlineImages.map((img, idx) => {
         const globalIdx = imageOffset + idx;
+        const fileId = imageFileIds[globalIdx];
         return (
           <DocInlineImage
             key={img.objectId || `doc-img-${idx}`}
             postId={postId}
             docImage={img}
-            fallbackPostImage={postImages[globalIdx]}
+            fallbackFileUrl={fileId ? getFileUrl(fileId) : ""}
             fallbackIndex={globalIdx}
             alt={img.alt || `Embedded image ${globalIdx + 1}`}
           />
@@ -140,15 +132,10 @@ export function PostDetailPage({ postId }) {
 
   const [editingMeta, setEditingMeta] = useState(false);
   const [editTitle, setEditTitle] = useState("");
-  const [editCategory, setEditCategory] = useState("");
   const [editTags, setEditTags] = useState([]);
   const [editContent, setEditContent] = useState("");
   const [tagDraft, setTagDraft] = useState("");
   const [savingMeta, setSavingMeta] = useState(false);
-  const [togglingArchive, setTogglingArchive] = useState(false);
-
-  const [manualContent, setManualContent] = useState("");
-  const [archiving, setArchiving] = useState(false);
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -177,24 +164,27 @@ export function PostDetailPage({ postId }) {
         const loadedPost = res.data;
         setPost(loadedPost);
         setEditTitle(loadedPost.title || "");
-        setEditCategory(loadedPost.category || "Uncategorized");
         setEditTags(Array.isArray(loadedPost.tags) ? loadedPost.tags : []);
-        setEditContent(loadedPost.content || "");
-        if (!loadedPost.storage?.documentId && loadedPost.content) {
-          setManualContent(loadedPost.content);
+
+        if (loadedPost.docContent) {
+          setDocContent(loadedPost.docContent);
+          setEditContent(loadedPost.docContent.text || "");
+          return null;
         }
 
-        if (loadedPost.storage?.documentId) {
+        const docId = loadedPost.storage?.documentId || loadedPost.googleDocId;
+        if (docId) {
           setLoadingContent(true);
-          return getPostContent(loadedPost._id)
+          return getPostContent(loadedPost.id || loadedPost._id)
             .then((contentRes) => {
               if (active) {
                 setDocContent(contentRes.data);
+                setEditContent(contentRes.data?.text || "");
               }
             })
             .catch((err) => {
               if (active) {
-                setContentError(err.message || "Failed to load archived content from Google Docs");
+                setContentError(err.message || "Failed to load content from Google Docs");
               }
             })
             .finally(() => {
@@ -224,9 +214,10 @@ export function PostDetailPage({ postId }) {
 
   const handleToggleFavorite = async () => {
     if (!post) return;
+    const id = post.id || post._id;
 
     try {
-      const res = await updatePost(post._id, { isFavorite: !post.isFavorite });
+      const res = await updatePost(id, { isFavorite: !post.isFavorite });
       setPost(res.data);
       addToast(res.data.isFavorite ? "Added to favorites" : "Removed from favorites");
     } catch (err) {
@@ -237,6 +228,7 @@ export function PostDetailPage({ postId }) {
   const handleSaveMetadata = async (event) => {
     event.preventDefault();
     if (!post) return;
+    const id = post.id || post._id;
 
     const trimmedTitle = editTitle.trim();
     if (!trimmedTitle) {
@@ -254,23 +246,19 @@ export function PostDetailPage({ postId }) {
     try {
       const payload = {
         title: trimmedTitle,
-        category: editCategory.trim() || "Uncategorized",
         tags: finalTags,
       };
-      if (editContent.trim() !== (post.content || "").trim()) {
+      const originalText = (docContent?.text || "").trim();
+      if (editContent.trim() && editContent.trim() !== originalText) {
         payload.content = editContent.trim();
       }
-      const res = await updatePost(post._id, payload);
+
+      const res = await updatePost(id, payload);
       setPost(res.data);
       setEditTags(res.data.tags || []);
-      setEditContent(res.data.content || "");
       setTagDraft("");
       setEditingMeta(false);
-      if (res.docSyncWarning) {
-        addToast(`Saved locally (Google Doc sync: ${res.docSyncWarning})`, "error");
-      } else {
-        addToast("Post updated and synced");
-      }
+      addToast("Post updated and synced to Google Drive");
       if (payload.content !== undefined) {
         reloadAll();
       }
@@ -281,54 +269,14 @@ export function PostDetailPage({ postId }) {
     }
   };
 
-  const handleArchiveNow = async (event) => {
-    event.preventDefault();
-    if (!post || !manualContent.trim()) {
-      addToast("Enter post content to archive to Google Docs", "error");
-      return;
-    }
-
-    setArchiving(true);
-    try {
-      await archivePost(post._id, manualContent.trim());
-      addToast("Post archived to Google Docs");
-      setManualContent("");
-      reloadAll();
-    } catch (err) {
-      addToast(err.message || "Archive failed", "error");
-    } finally {
-      setArchiving(false);
-    }
-  };
-
-  const handleToggleArchive = async () => {
-    if (!post) return;
-
-    setTogglingArchive(true);
-    try {
-      const res = post.isArchived
-        ? await restoreLibraryPost(post._id)
-        : await archiveLibraryPost(post._id);
-      setPost(res.data);
-      addToast(res.data.isArchived ? "Post moved to Archived" : "Post restored to Library");
-    } catch (err) {
-      addToast(err.message || "Failed to update archive state", "error");
-    } finally {
-      setTogglingArchive(false);
-    }
-  };
-
   const handleDelete = async () => {
     if (!post) return;
+    const id = post.id || post._id;
 
     setDeleting(true);
     try {
-      const res = await deletePost(post._id);
-      if (res?.data?.driveCleanupWarning) {
-        addToast(`Deleted from library (Google Drive: ${res.data.driveCleanupWarning})`, "error");
-      } else {
-        addToast("Post deleted from library and Google Drive");
-      }
+      await deletePost(id);
+      addToast("Post deleted from Google Drive and index");
       navigate("/library", { replace: true });
     } catch (err) {
       addToast(err.message || "Failed to delete post", "error");
@@ -337,7 +285,7 @@ export function PostDetailPage({ postId }) {
   };
 
   if (loadingPost) {
-    return <LoadingSpinner label="Opening archived post..." />;
+    return <LoadingSpinner label="Opening saved post..." />;
   }
 
   if (postError || !post) {
@@ -359,8 +307,14 @@ export function PostDetailPage({ postId }) {
     );
   }
 
+  const currentId = post.id || post._id;
   const tags = Array.isArray(post.tags) ? post.tags : [];
-  const images = Array.isArray(post.images) ? post.images : [];
+  const imageFileIds = Array.isArray(post.imageFileIds) ? post.imageFileIds : [];
+  const attachmentFileIds = Array.isArray(post.attachmentFileIds) ? post.attachmentFileIds : [];
+  const documentUrl =
+    post.storage?.documentUrl ||
+    (post.googleDocId ? `https://docs.google.com/document/d/${post.googleDocId}/edit` : null);
+
   const rawParagraphs = Array.isArray(docContent?.paragraphs) ? docContent.paragraphs : [];
   const paragraphs = (() => {
     const list = [...rawParagraphs];
@@ -377,6 +331,7 @@ export function PostDetailPage({ postId }) {
     }
     return list;
   })();
+
   const fallbackDocText = (docContent?.text || "").replace(/\n*Source:\s*https?:\/\/\S+\s*$/i, "").trim();
   const hasDocInlineImages = paragraphs.some(
     (p) => Array.isArray(p.images) && p.images.length > 0
@@ -396,10 +351,10 @@ export function PostDetailPage({ postId }) {
           </button>
           <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
             <h1 className="page-title">{post.title}</h1>
-            <StatusBadge status={post.status} />
+            <StatusBadge status={post.status || "archived"} />
           </div>
           <p className="page-subtitle">
-            {formatPlatformLabel(post.source?.platform)} • Saved {formatDate(post.createdAt)}
+            {formatPlatformLabel(post.source?.platform || post.sourceType)} • Saved {formatDate(post.createdAt)}
           </p>
         </div>
 
@@ -424,36 +379,21 @@ export function PostDetailPage({ postId }) {
       {editingMeta && (
         <section className="card" style={{ marginBottom: "18px" }}>
           <h2 className="section-title" style={{ marginBottom: "12px" }}>
-            Edit Metadata &amp; Tags
+            Edit Metadata &amp; Content
           </h2>
           <form className="form-stack" onSubmit={handleSaveMetadata}>
-            <div className="capture-grid">
-              <div className="form-group">
-                <label className="form-label" htmlFor="detail-edit-title">
-                  Title
-                </label>
-                <input
-                  id="detail-edit-title"
-                  type="text"
-                  className="form-input"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label" htmlFor="detail-edit-category">
-                  Category
-                </label>
-                <input
-                  id="detail-edit-category"
-                  type="text"
-                  className="form-input"
-                  value={editCategory}
-                  onChange={(e) => setEditCategory(e.target.value)}
-                />
-              </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="detail-edit-title">
+                Title
+              </label>
+              <input
+                id="detail-edit-title"
+                type="text"
+                className="form-input"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                required
+              />
             </div>
 
             <div className="form-group">
@@ -501,168 +441,119 @@ export function PostDetailPage({ postId }) {
         <div style={{ display: "grid", gap: "18px" }}>
           <section className="card">
             <div className="section-header">
-              <h2 className="section-title">Archived Content</h2>
-              {post.storage?.documentId && (
-                <button
-                  type="button"
-                  className="link-btn"
-                  style={{ fontSize: "13px" }}
-                  onClick={reloadAll}
-                  disabled={loadingContent}
-                >
-                  Refresh
-                </button>
-              )}
+              <h2 className="section-title">Saved Content</h2>
+              <button
+                type="button"
+                className="link-btn"
+                style={{ fontSize: "13px" }}
+                onClick={reloadAll}
+                disabled={loadingContent}
+              >
+                Refresh
+              </button>
             </div>
 
-            {images.length > 0 && !hasDocInlineImages && (!post.storage?.documentId || contentError ? false : !paragraphs.length) && (
-              <div className="post-image-grid" style={{ marginBottom: "16px" }}>
-                {images.map((img, idx) => {
-                  const src = img._id
-                    ? getPostImageUrl(post._id, img._id)
-                    : img.dataUrl || img.url;
-                  if (!src) return null;
+            {loadingContent ? (
+              <LoadingSpinner label="Loading content from Google Docs..." />
+            ) : contentError ? (
+              <div className="alert alert-error" role="alert">
+                {contentError}{" "}
+                <button type="button" className="link-btn" onClick={reloadAll}>
+                  Retry
+                </button>
+              </div>
+            ) : docContent ? (
+              <div className="reader-body">
+                {paragraphs.length > 0 ? (
+                  <>
+                    {paragraphs.reduce(
+                      (acc, item, idx) => {
+                        const offset = acc.imageCount;
+                        const count = Array.isArray(item.images) ? item.images.length : 0;
+                        acc.elements.push(
+                          <DocumentParagraph
+                            key={idx}
+                            item={item}
+                            postId={currentId}
+                            imageFileIds={imageFileIds}
+                            imageOffset={offset}
+                          />
+                        );
+                        acc.imageCount += count;
+                        return acc;
+                      },
+                      { elements: [], imageCount: 0 }
+                    ).elements}
+                    {!hasDocInlineImages && imageFileIds.length > 0 && (
+                      <div className="post-image-grid" style={{ marginTop: "16px" }}>
+                        {imageFileIds.map((fileId, idx) => (
+                          <a
+                            key={fileId}
+                            href={getFileUrl(fileId)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="post-image-item"
+                          >
+                            <img
+                              src={getFileUrl(fileId)}
+                              alt={`${post.title} image ${idx + 1}`}
+                              crossOrigin="use-credentials"
+                            />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : fallbackDocText ? (
+                  <RichPostContent
+                    postId={currentId}
+                    content={fallbackDocText}
+                    images={imageFileIds.map((fileId, idx) => ({
+                      url: getFileUrl(fileId),
+                      fileName: `Image ${idx + 1}`,
+                    }))}
+                  />
+                ) : (
+                  <p style={{ color: "var(--text-muted)" }}>
+                    This Google Doc is currently empty.
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </section>
 
-                  return (
+          {attachmentFileIds.length > 0 && (
+            <section className="card">
+              <h2 className="section-title" style={{ marginBottom: "10px" }}>
+                Attachments ({attachmentFileIds.length})
+              </h2>
+              <div className="post-list">
+                {attachmentFileIds.map((fileId, idx) => (
+                  <div
+                    key={fileId}
+                    className="post-item"
+                    style={{
+                      padding: "12px",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <strong>Attachment {idx + 1}</strong>
                     <a
-                      key={img._id || `detail-img-${idx}`}
-                      href={src}
+                      href={getFileUrl(fileId)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="post-image-item"
+                      className="btn btn-secondary"
+                      style={{ padding: "5px 12px", fontSize: "13px" }}
                     >
-                      <img
-                        src={src}
-                        alt={img.fileName || `${post.title} image ${idx + 1}`}
-                        referrerPolicy="no-referrer"
-                      />
+                      Open / Download ↗
                     </a>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
-            )}
-
-            {post.storage?.documentId ? (
-              loadingContent ? (
-                <LoadingSpinner label="Loading archived content from Google Docs..." />
-              ) : contentError ? (
-                <div>
-                  <div className="alert alert-error" role="alert">
-                    {contentError}{" "}
-                    <button type="button" className="link-btn" onClick={reloadAll}>
-                      Retry
-                    </button>
-                  </div>
-                  {(post.content || images.length > 0) && (
-                    <div className="reader-body">
-                      <RichPostContent
-                        postId={post._id}
-                        content={post.content || ""}
-                        images={images}
-                      />
-                    </div>
-                  )}
-                </div>
-              ) : docContent ? (
-                <div className="reader-body">
-                  {paragraphs.length > 0 ? (
-                    <>
-                      {paragraphs.reduce(
-                        (acc, item, idx) => {
-                          const offset = acc.imageCount;
-                          const count = Array.isArray(item.images) ? item.images.length : 0;
-                          acc.elements.push(
-                            <DocumentParagraph
-                              key={idx}
-                              item={item}
-                              postId={post._id}
-                              postImages={images}
-                              imageOffset={offset}
-                            />
-                          );
-                          acc.imageCount += count;
-                          return acc;
-                        },
-                        { elements: [], imageCount: 0 }
-                      ).elements}
-                      {!hasDocInlineImages && images.length > 0 && (
-                        <div className="post-image-grid" style={{ marginTop: "16px" }}>
-                          {images.map((img, idx) => {
-                            const src = img._id
-                              ? getPostImageUrl(post._id, img._id)
-                              : img.dataUrl || img.url;
-                            if (!src) return null;
-                            return (
-                              <a
-                                key={img._id || `detail-fallback-img-${idx}`}
-                                href={src}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="post-image-item"
-                              >
-                                <img
-                                  src={src}
-                                  alt={img.fileName || `${post.title} image ${idx + 1}`}
-                                  referrerPolicy="no-referrer"
-                                />
-                              </a>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
-                  ) : fallbackDocText ? (
-                    <p style={{ whiteSpace: "pre-wrap" }}>{fallbackDocText}</p>
-                  ) : post.content || images.length > 0 ? (
-                    <RichPostContent
-                      postId={post._id}
-                      content={post.content || ""}
-                      images={images}
-                    />
-                  ) : (
-                    <p style={{ color: "var(--text-muted)" }}>
-                      This archived Google Doc is currently empty.
-                    </p>
-                  )}
-                </div>
-              ) : null
-            ) : (
-              <div>
-                <div className="alert alert-warning">
-                  This item has metadata saved in MongoDB, but its content has not been archived to Google Docs yet.
-                </div>
-                {(post.content || images.length > 0) && (
-                  <div className="reader-body" style={{ marginBottom: "16px" }}>
-                    <RichPostContent
-                      postId={post._id}
-                      content={post.content || ""}
-                      images={images}
-                    />
-                  </div>
-                )}
-                <form className="form-stack" onSubmit={handleArchiveNow}>
-                  <div className="form-group">
-                    <label className="form-label" htmlFor="archive-now-content">
-                      Post Content
-                    </label>
-                    <textarea
-                      id="archive-now-content"
-                      className="form-textarea"
-                      placeholder="Paste or type post content to archive to Google Docs..."
-                      value={manualContent}
-                      onChange={(e) => setManualContent(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div>
-                    <button type="submit" className="btn btn-primary" disabled={archiving}>
-                      {archiving ? "Archiving..." : "Archive to Google Docs"}
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
-          </section>
+            </section>
+          )}
         </div>
 
         <aside style={{ display: "grid", gap: "18px" }}>
@@ -673,11 +564,7 @@ export function PostDetailPage({ postId }) {
             <div className="meta-list">
               <div className="meta-row">
                 <strong>Source Platform</strong>
-                <span>{formatPlatformLabel(post.source?.platform)}</span>
-              </div>
-              <div className="meta-row">
-                <strong>Category</strong>
-                <span>{post.category || "Uncategorized"}</span>
+                <span>{formatPlatformLabel(post.source?.platform || post.sourceType)}</span>
               </div>
               <div className="meta-row">
                 <strong>Created</strong>
@@ -687,16 +574,28 @@ export function PostDetailPage({ postId }) {
                 <strong>Last Updated</strong>
                 <span>{formatDate(post.updatedAt)}</span>
               </div>
-              {post.source?.url && (
+              {(post.source?.url || post.sourceUrl) && (
                 <div className="meta-row">
                   <strong>Original Source</strong>
                   <a
-                    href={post.source.url}
+                    href={post.source?.url || post.sourceUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{ wordBreak: "break-all" }}
                   >
                     Open Original Post ↗
+                  </a>
+                </div>
+              )}
+              {documentUrl && (
+                <div className="meta-row">
+                  <strong>Google Docs</strong>
+                  <a
+                    href={documentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open in Google Docs ↗
                   </a>
                 </div>
               )}
@@ -727,23 +626,7 @@ export function PostDetailPage({ postId }) {
               Manage Entry
             </h2>
             <p style={{ margin: "0 0 12px", fontSize: "13px", color: "var(--text-secondary)" }}>
-              Archive hides this entry from the main feed without deleting it from Google Drive.
-            </p>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ width: "100%", marginBottom: "10px" }}
-              disabled={togglingArchive}
-              onClick={handleToggleArchive}
-            >
-              {togglingArchive
-                ? "Updating..."
-                : post.isArchived
-                  ? "Restore to Library"
-                  : "Archive Entry"}
-            </button>
-            <p style={{ margin: "0 0 10px", fontSize: "13px", color: "var(--text-secondary)" }}>
-              Deleting removes this entry from MongoDB and Google Drive.
+              Deleting removes this entry from your Google Drive KnowledgeHub folder and index.
             </p>
             {!confirmDelete ? (
               <button

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getPostImageUrl } from "../services/postService";
+import { getFileUrl } from "../services/postService";
 
 const resolveImageForMarker = (key, images = []) => {
   const byMarker = images.findIndex((img) => img.markerId && img.markerId === key);
@@ -20,14 +20,17 @@ const resolveImageForMarker = (key, images = []) => {
 const getCandidateSources = (postId, img) => {
   if (!img) return [];
   const sources = [];
-  if (img._id && postId) {
-    sources.push({ src: getPostImageUrl(postId, img._id), isApi: true });
+  if (img.fileId) {
+    sources.push({ src: getFileUrl(img.fileId), isApi: true });
   }
   if (img.dataUrl) {
     sources.push({ src: img.dataUrl, isApi: false });
   }
   if (img.url) {
-    sources.push({ src: img.url, isApi: false });
+    sources.push({
+      src: img.url,
+      isApi: img.url.includes("/api/files/") || img.url.includes("/doc-images/"),
+    });
   }
   return sources;
 };

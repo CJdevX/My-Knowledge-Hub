@@ -7,7 +7,11 @@ export const setPrimaryGoogleAccount = (accountId) =>
     method: "PATCH",
   });
 
-export const disconnectGoogleAccount = (accountId) =>
-  apiRequest(`/api/google/accounts/${accountId}`, {
-    method: "DELETE",
+export const disconnectGoogleAccount = (accountId, { deleteFiles = false } = {}) =>
+  apiRequest("/api/google/disconnect", {
+    method: "POST",
+    body: {
+      accountId,
+      deleteFiles,
+    },
   });

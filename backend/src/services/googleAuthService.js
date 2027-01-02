@@ -1,11 +1,8 @@
 const { google } = require("googleapis");
-
-const StorageAccount = require("../models/StorageAccount");
-
 const {
-    decryptTokens,
-    encryptTokens
-} = require("./tokenEncryption");
+    getAccountWithTokens,
+    updateAccountTokens
+} = require("./tokenStoreService");
 
 const formatGoogleAuthError = (error) => {
     const rawMessage = error?.response?.data?.error_description || error?.response?.data?.error || error?.message || "";
@@ -23,34 +20,19 @@ const createGoogleClient = async ({ userId, accountId = null } = {}) => {
         throw new Error("User ID is required to access Google storage account");
     }
 
-    // Get the connected Google account for this user
-    const query = accountId
-        ? { _id: accountId, userId, isActive: true }
-        : { userId, isActive: true };
-
-    const account = await StorageAccount
-        .findOne(query)
-        .sort({ priority: 1 })
-        .select("+encryptedTokens");
+    const account = await getAccountWithTokens({ userId, accountId });
 
     if (!account) {
         throw new Error("No active Google account found");
     }
 
-    if (!account.encryptedTokens) {
-        throw new Error("Google account tokens not found");
-    }
-
-    // Decrypt stored tokens
-    const tokens = decryptTokens(account.encryptedTokens);
-
-    if (!tokens.refresh_token) {
+    const tokens = account.tokens;
+    if (!tokens?.refresh_token) {
         throw new Error(
             "Google refresh token missing. Please reconnect the account."
         );
     }
 
-    // Create a dedicated OAuth client
     const oauth2Client = new google.auth.OAuth2(
         process.env.GOOGLE_CLIENT_ID,
         process.env.GOOGLE_CLIENT_SECRET,
@@ -59,25 +41,18 @@ const createGoogleClient = async ({ userId, accountId = null } = {}) => {
 
     oauth2Client.setCredentials(tokens);
 
-    // Save refreshed tokens securely
     oauth2Client.on("tokens", async (newTokens) => {
         try {
             const updatedTokens = {
                 ...tokens,
                 ...newTokens
             };
-
-            await StorageAccount.findByIdAndUpdate(
-                account._id,
-                {
-                    $set: {
-                        encryptedTokens: encryptTokens(updatedTokens)
-                    }
-                }
-            );
-
+            await updateAccountTokens({
+                userId,
+                accountId: account._id,
+                tokens: updatedTokens
+            });
             console.log("Google OAuth tokens updated securely");
-
         } catch (error) {
             console.error(
                 "Failed to save refreshed Google tokens:",
@@ -92,7 +67,24 @@ const createGoogleClient = async ({ userId, accountId = null } = {}) => {
     };
 };
 
+const revokeGoogleTokens = async (tokens) => {
+    const tokenToRevoke = tokens?.refresh_token || tokens?.access_token;
+    if (!tokenToRevoke) {
+        return false;
+    }
+
+    const oauth2Client = new google.auth.OAuth2(
+        process.env.GOOGLE_CLIENT_ID,
+        process.env.GOOGLE_CLIENT_SECRET,
+        process.env.GOOGLE_REDIRECT_URI
+    );
+
+    await oauth2Client.revokeToken(tokenToRevoke);
+    return true;
+};
+
 module.exports = {
     createGoogleClient,
-    formatGoogleAuthError
+    formatGoogleAuthError,
+    revokeGoogleTokens
 };

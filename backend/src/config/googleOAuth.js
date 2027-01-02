@@ -8,6 +8,7 @@ const createOAuth2Client = () => new google.auth.OAuth2(
 
 const REQUIRED_STORAGE_SCOPES = [
     "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/drive.appdata",
     "https://www.googleapis.com/auth/documents"
 ];
 

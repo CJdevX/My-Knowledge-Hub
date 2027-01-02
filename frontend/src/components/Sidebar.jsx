@@ -70,7 +70,6 @@ export function Sidebar({ isOpen, onClose }) {
               <div className="user-avatar">{getInitials(user.name, user.email)}</div>
               <div className="user-meta">
                 <div className="user-name">{user.name}</div>
-                <div className="user-email">{user.email}</div>
               </div>
             </div>
           </div>
